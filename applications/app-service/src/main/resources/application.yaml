@@ -1,0 +1,135 @@
+server:
+  port: ${PORT:8080}
+  # Railway pone un proxy delante: "framework" hace que la app vea el esquema (https) y la IP reales del cliente.
+  # No activarlo sin proxy: X-Forwarded-* lo puede escribir cualquiera.
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
+  servlet:
+    session:
+      # La sesion HTTP solo vive durante el intercambio OAuth con GitHub (unos segundos).
+      timeout: 10m
+      cookie:
+        http-only: true
+        secure: ${SESSION_COOKIE_SECURE:false}
+        same-site: lax
+
+# Solo se expone "health" (incluye la base de datos), sin detalles.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}]"
+
+spring:
+  servlet:
+    multipart:
+      # Imagenes de los relatos: el caso de uso limita a 5 MB; aqui un poco mas para dar un error claro (IMG-0413).
+      max-file-size: 6MB
+      max-request-size: 6MB
+  application:
+    name: canal-avuuna-service
+  devtools:
+    add-properties: false
+  web:
+    # Idioma de la API segun Accept-Language; sin la cabecera (o con un idioma que no hay) se responde en ingles.
+    locale: en
+    locale-resolver: accept_header
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      # Pocas conexiones: bastan para este sitio y caben en el plan gratuito de Supabase.
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      minimum-idle: 1
+      data-source-properties:
+        # El pooler de Supabase en modo transaccion (puerto 6543, PgBouncer/Supavisor) reparte las sentencias entre
+        # conexiones del servidor: los prepared statements con nombre ("S_1", "S_2"...) chocan y fallan con
+        # "prepared statement already exists". 0 = el driver nunca los prepara en el servidor.
+        prepareThreshold: 0
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # Un esquema por modulo (sin FK entre esquemas). Se añaden aqui a medida que llegan los modulos.
+    schemas: identity,links,youtube,stories
+    default-schema: identity
+    create-schemas: true
+    baseline-on-migrate: false
+  security:
+    oauth2:
+      client:
+        registration:
+          github:
+            # Proveedor propio en vez del "github" predefinido de Spring, que pide el scope read:user. Sin scopes
+            # GitHub solo entrega el perfil publico: basta para identificar la cuenta, sin acceso a nada mas.
+            provider: github-public-profile
+            client-id: ${GITHUB_CLIENT_ID:}
+            client-secret: ${GITHUB_CLIENT_SECRET:}
+            client-name: GitHub
+            client-authentication-method: client_secret_basic
+            authorization-grant-type: authorization_code
+            redirect-uri: ${PUBLIC_URL:http://localhost:8080}/login/oauth2/code/{registrationId}
+        provider:
+          github-public-profile:
+            authorization-uri: https://github.com/login/oauth/authorize
+            token-uri: https://github.com/login/oauth/access_token
+            user-info-uri: https://api.github.com/user
+            user-name-attribute: id
+
+app:
+  # Origen publico del back (Railway) y del front (Cloudflare Pages / dominio propio).
+  public-url: ${PUBLIC_URL:http://localhost:8080}
+  frontend-url: ${FRONTEND_URL:http://localhost:9000}
+  storage:
+    # Supabase Storage para las imagenes de los relatos. SUPABASE_SERVICE_KEY es secreta (salta RLS): solo .env o Railway.
+    supabase-url: ${SUPABASE_URL:}
+    service-key: ${SUPABASE_SERVICE_KEY:}
+    bucket: ${SUPABASE_STORAGE_BUCKET:story-images}
+    backup-bucket: ${SUPABASE_BACKUP_BUCKET:backups}
+    timeout: 30s
+  backup:
+    # Respaldo semanal al bucket privado de backups (domingo 08:00 UTC). Se conservan los 12 mas recientes.
+    enabled: ${BACKUP_ENABLED:true}
+    cron: ${BACKUP_CRON:0 0 8 * * SUN}
+  youtube:
+    # YouTube Data API v3 (Google Cloud). Sin clave o sin canal, la sincronizacion queda desactivada.
+    api-key: ${YOUTUBE_API_KEY:}
+    channel-id: ${YOUTUBE_CHANNEL_ID:}
+    sync-enabled: ${YOUTUBE_SYNC_ENABLED:true}
+    # Diaria, en UTC (09:00 UTC = 04:00 en Colombia). Formato cron de Spring: seg min hora dia mes dia-semana.
+    sync-cron: ${YOUTUBE_SYNC_CRON:0 0 9 * * *}
+    timeout: 10s
+  admin:
+    # Ids numericos de GitHub separados por comas (https://api.github.com/users/<login> -> "id").
+    allowed-github-ids: ${ADMIN_ALLOWED_GITHUB_IDS:}
+  session-cookie:
+    name: ca_session
+    secure: ${SESSION_COOKIE_SECURE:false}
+    same-site: ${SESSION_COOKIE_SAMESITE:Lax}
+    domain: ${SESSION_COOKIE_DOMAIN:}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:9000}
+
+auth:
+  jwt:
+    secret: ${AUTH_JWT_SECRET}
+    issuer: canal-avuuna-service
+    access-token-ttl: 12h

@@ -1,0 +1,9 @@
+.git
+.gradle
+.idea
+**/build
+build-cache
+.env
+.env.*
+!.env.example
+*.log

@@ -1,0 +1,5 @@
+# Scripts de Unix siempre con LF (Railway y CI los ejecutan en Linux); los de Windows con CRLF.
+gradlew        text eol=lf
+*.sh           text eol=lf
+gradlew.bat    text eol=crlf
+*.jar          binary

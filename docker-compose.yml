@@ -1,0 +1,15 @@
+# PostgreSQL local para desarrollo: docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: canal_avuuna
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - canal-avuuna-postgres-data:/var/lib/postgresql/data
+
+volumes:
+  canal-avuuna-postgres-data:

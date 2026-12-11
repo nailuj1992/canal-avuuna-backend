@@ -1,0 +1,119 @@
+package co.com.canalavuuna.model.messages;
+
+/**
+ * Catalogo central de mensajes de la API: estado HTTP, texto en ingles (idioma por defecto) y codigo de operacion. La
+ * traduccion al español vive en {@code messages_es.properties} del modulo api-rest, con el codigo de operacion como
+ * clave. Toda entrada nueva necesita su linea en español.
+ */
+public enum MessagesEnum {
+
+    BAD_REQUEST(400, "Invalid input data", "40"),
+    UNAUTHORIZED(401, "Not authenticated", "41"),
+    FORBIDDEN(403, "Not allowed", "43"),
+    NOT_FOUND(404, "Resource not found", "44"),
+    PERSISTENCE_ERROR(409, "Persistence error", "48"),
+    INTEGRATION_ERROR(500, "External integration error", "51"),
+    UNKNOWN_ERROR(500, "Unknown error, we will fix it very soon", "52"),
+    SERVICE_UNAVAILABLE(503, "Service busy, try again in a few seconds", "53"),
+
+    // --- Admin session ---
+    ADMIN_FETCHED(200, "Administrator retrieved", "ADM-0001"),
+    LOGOUT_OK(200, "Session closed", "ADM-0002"),
+    ADMIN_NOT_ALLOWED(403, "This GitHub account is not allowed to administer the site", "ADM-0403"),
+    ADMIN_NOT_FOUND(404, "Administrator not found", "ADM-0404"),
+    ORIGIN_NOT_ALLOWED(403, "Origin not allowed", "ADM-0405"),
+
+    // --- Links ---
+    LINKS_FETCHED(200, "Links retrieved", "LNK-0001"),
+    LINK_CREATED(201, "Link created", "LNK-0002"),
+    LINK_UPDATED(200, "Link updated", "LNK-0003"),
+    LINK_DELETED(200, "Link deleted", "LNK-0004"),
+    LINKS_REORDERED(200, "Links reordered", "LNK-0005"),
+    LINK_INVALID(400, "Invalid link: it needs a platform, a label of up to 60 characters and an https URL", "LNK-0400"),
+    LINK_NOT_FOUND(404, "Link not found", "LNK-0404"),
+    LINK_ORDER_MISMATCH(409, "The new order must list every link exactly once; reload and try again", "LNK-0409"),
+
+    // --- YouTube catalog ---
+    VIDEOS_FETCHED(200, "Videos retrieved", "YT-0001"),
+    PLAYLISTS_FETCHED(200, "Playlists retrieved", "YT-0002"),
+    YOUTUBE_STATUS_FETCHED(200, "YouTube sync status retrieved", "YT-0003"),
+    YOUTUBE_SYNC_STARTED(202, "Sync started", "YT-0004"),
+    PLAYLIST_NOT_FOUND(404, "Playlist not found", "YT-0404"),
+    YOUTUBE_SYNC_RUNNING(409, "A sync is already running", "YT-0409"),
+    YOUTUBE_SYNC_TOO_SOON(429, "Wait a minute before syncing again", "YT-0429"),
+    YOUTUBE_NOT_CONFIGURED(503, "YouTube sync is not configured: set YOUTUBE_API_KEY and YOUTUBE_CHANNEL_ID", "YT-0503"),
+
+    // --- Stories ---
+    STORIES_FETCHED(200, "Stories retrieved", "STY-0001"),
+    BOOK_CREATED(201, "Book created", "STY-0002"),
+    BOOK_UPDATED(200, "Book updated", "STY-0003"),
+    BOOK_DELETED(200, "Book deleted", "STY-0004"),
+    BOOKS_REORDERED(200, "Books reordered", "STY-0005"),
+    CHAPTER_CREATED(201, "Chapter created", "STY-0006"),
+    CHAPTER_UPDATED(200, "Chapter saved", "STY-0007"),
+    CHAPTER_DELETED(200, "Chapter deleted", "STY-0008"),
+    CHAPTERS_REORDERED(200, "Chapters reordered", "STY-0009"),
+    CHAPTER_PUBLICATION_UPDATED(200, "Publication updated", "STY-0010"),
+    CHAPTER_FETCHED(200, "Chapter retrieved", "STY-0011"),
+    STORY_CREATED(201, "Story created", "STY-0012"),
+    STORY_UPDATED(200, "Story updated", "STY-0013"),
+    STORY_DELETED(200, "Story deleted", "STY-0014"),
+    STORIES_REORDERED(200, "Stories reordered", "STY-0015"),
+    STORY_INVALID(400, "Invalid data: check the title (up to 150 characters) and the URL slug (lowercase letters, digits and hyphens)", "STY-0400"),
+    CHAPTER_EMPTY(400, "An empty chapter cannot be published", "STY-0401"),
+    SCHEDULE_IN_PAST(400, "The scheduled date must be in the future", "STY-0402"),
+    BOOK_NOT_FOUND(404, "Book not found", "STY-0404"),
+    STORY_NOT_FOUND(404, "Story not found", "STY-0424"),
+    CHAPTER_NOT_FOUND(404, "Chapter not found", "STY-0414"),
+    STORY_SLUG_IN_USE(409, "That URL slug is already in use", "STY-0409"),
+    CHAPTER_VERSION_CONFLICT(409, "The chapter was saved somewhere else after you opened it; reload it before saving", "STY-0419"),
+    BOOK_NOT_EMPTY(409, "Delete the book's chapters before deleting it", "STY-0429"),
+    STORY_NOT_EMPTY(409, "Delete the story's books before deleting it", "STY-0449"),
+    DUPLICATE_BOOK_KIND(409, "A story can have only one prologue and one epilogue", "STY-0459"),
+    STORY_ORDER_MISMATCH(409, "The new order must list every item exactly once; reload and try again", "STY-0439"),
+
+    // --- Images ---
+    IMAGE_UPLOADED(201, "Image uploaded", "IMG-0001"),
+    IMAGE_INVALID(400, "The file must be a JPEG, PNG, WebP or GIF image", "IMG-0400"),
+    IMAGE_TOO_LARGE(413, "The image must be at most 5 MB", "IMG-0413"),
+    IMAGE_UPLOAD_FAILED(502, "The image could not be stored; try again", "IMG-0502"),
+    IMAGE_STORAGE_NOT_CONFIGURED(503, "Image storage is not configured: set SUPABASE_URL and SUPABASE_SERVICE_KEY", "IMG-0503"),
+
+    // Respaldos y exportacion
+    BACKUPS_FETCHED(200, "Backups retrieved", "BKP-0001"),
+    BACKUP_CREATED(201, "Backup created", "BKP-0002"),
+    BACKUP_NOT_FOUND(404, "Backup not found", "BKP-0404"),
+    BACKUP_FAILED(502, "The backup could not be stored; try again", "BKP-0502"),
+    BACKUP_STORAGE_NOT_CONFIGURED(503, "Backup storage is not configured: set SUPABASE_URL and SUPABASE_SERVICE_KEY", "BKP-0503");
+
+    private final int code;
+    private final String message;
+    private final String operationCode;
+
+    MessagesEnum(int code, String message, String operationCode) {
+        this.code = code;
+        this.message = message;
+        this.operationCode = operationCode;
+    }
+
+    public int getCode() {
+        return code;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+
+    public String getOperationCode() {
+        return operationCode;
+    }
+
+    public static MessagesEnum findByOpCode(String operationCode) {
+        for (MessagesEnum value : values()) {
+            if (value.operationCode.equals(operationCode)) {
+                return value;
+            }
+        }
+        return null;
+    }
+}

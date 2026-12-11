@@ -1,0 +1,32 @@
+pluginManagement {
+    repositories {
+        //mavenLocal()
+        gradlePluginPortal()
+    }
+}
+
+buildCache {
+    local {
+        directory = new File(rootDir, 'build-cache')
+    }
+}
+
+rootProject.name = 'canal-avuuna-service'
+
+include ':app-service'
+include ':model'
+include ':usecase'
+include ':api-rest'
+include ':persistence-jpa'
+include ':security-jwt'
+include ':youtube-api'
+include ':supabase-storage'
+
+project(':app-service').projectDir = file('./applications/app-service')
+project(':model').projectDir = file('./domain/model')
+project(':usecase').projectDir = file('./domain/usecase')
+project(':api-rest').projectDir = file('./infrastructure/entry-points/api-rest')
+project(':persistence-jpa').projectDir = file('./infrastructure/driven-adapters/persistence-jpa')
+project(':security-jwt').projectDir = file('./infrastructure/driven-adapters/security-jwt')
+project(':youtube-api').projectDir = file('./infrastructure/driven-adapters/youtube-api')
+project(':supabase-storage').projectDir = file('./infrastructure/driven-adapters/supabase-storage')

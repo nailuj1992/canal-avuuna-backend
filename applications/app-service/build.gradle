@@ -1,0 +1,77 @@
+apply plugin: 'org.springframework.boot'
+
+dependencies {
+    implementation project(':model')
+    implementation project(':usecase')
+    implementation project(':api-rest')
+    implementation project(':persistence-jpa')
+    implementation project(':security-jwt')
+    implementation project(':youtube-api')
+    implementation project(':supabase-storage')
+
+    implementation 'org.springframework.boot:spring-boot-starter'
+    implementation 'me.paulschwarz:spring-dotenv:4.0.0'
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-oauth2-client'
+    implementation 'org.springframework.security:spring-security-oauth2-jose'
+
+    implementation 'org.springframework.boot:spring-boot-flyway'
+    implementation 'org.flywaydb:flyway-core'
+    implementation 'org.flywaydb:flyway-database-postgresql'
+    runtimeOnly 'org.postgresql:postgresql'
+    runtimeOnly('org.springframework.boot:spring-boot-devtools')
+
+    testImplementation 'com.tngtech.archunit:archunit:1.4.1'
+    testImplementation 'tools.jackson.core:jackson-databind'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:postgresql:1.20.6'
+    testImplementation 'org.testcontainers:junit-jupiter:1.20.6'
+}
+
+tasks.register('explodedJar', Copy) {
+    with jar
+    into layout.buildDirectory.dir("exploded")
+}
+
+jar {
+    // To disable the *-plain.jar
+    enabled = false
+}
+
+bootJar {
+    // Sets output jar name
+    archiveFileName = "${project.getParent().getName()}.${archiveExtension.get()}"
+}
+
+bootRun {
+    // .env lives at repo root; spring-dotenv reads it from the JVM working directory
+    workingDir = rootProject.projectDir
+
+    // spring-dotenv's EnvironmentPostProcessor isn't reliably picked up by the forked bootRun JVM, so parse .env
+    // here and inject it as real process environment variables. File captured at configuration time (not inside
+    // doFirst): referencing rootProject at execution time breaks the configuration cache.
+    def envFile = rootProject.file('.env')
+    doFirst {
+        if (envFile.exists()) {
+            envFile.eachLine { rawLine ->
+                String line = rawLine.trim()
+                if (line && !line.startsWith('#')) {
+                    int idx = line.indexOf('=')
+                    if (idx > 0) {
+                        String key = line.substring(0, idx).trim()
+                        String value = line.substring(idx + 1).trim()
+                        if (value.length() >= 2 &&
+                                ((value.startsWith('"') && value.endsWith('"')) ||
+                                 (value.startsWith("'") && value.endsWith("'")))) {
+                            value = value.substring(1, value.length() - 1)
+                        }
+                        environment key, value
+                    }
+                }
+            }
+        }
+    }
+}

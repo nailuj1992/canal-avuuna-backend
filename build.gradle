@@ -1,0 +1,71 @@
+buildscript {
+	ext {
+		cleanArchitectureVersion = '4.4.1'
+		springBootVersion = '4.0.5'
+		sonarVersion = '7.2.3.7755'
+		jacocoVersion = '0.8.14'
+        lombokVersion = '1.18.44'
+	}
+}
+
+plugins {
+	id 'co.com.bancolombia.cleanArchitecture' version "${cleanArchitectureVersion}"
+	id 'org.springframework.boot' version "${springBootVersion}" apply false
+	id 'org.sonarqube' version "${sonarVersion}"
+	id 'jacoco'
+}
+
+sonar {
+    def modules = subprojects.projectDir.collect { "${it.toString().replace(project.projectDir.toString() + "/", "")}" }
+
+    // Excluidos de TODO análisis (ni lint ni cobertura): bootstrap, binarios, generated.
+    def analysisExclusions = [
+            "**/MainApplication.java",
+            "**/**.bin",
+            "**/deployment/**",
+            "**/generated/**",
+            "**/build/**"
+    ]
+
+    // Excluidos SOLO de cobertura (siguen analizados por bugs/smells): DTOs, requests/responses,
+    // configs de Spring, properties, mappers — código sin lógica de negocio que ensucia el %.
+    def coverageExclusions = [
+            "**/dto/**",
+            "**/*Request.java",
+            "**/*Response.java",
+            "**/*DTO.java",
+            "**/*Dto.java",
+            "**/*Config.java",
+            "**/*Configuration.java",
+            "**/*Properties.java",
+            "**/*Mapper.java",
+            "**/*Exception.java",
+            "**/MainApplication.java",
+            // Commons transversales del scaffold base — sin lógica de negocio propia.
+            "**/MessagesEnum.java",
+            "**/ResponseBuilder.java",
+            "**/RestValidator.java",
+            "**/GlobalExceptionHandler.java",
+            "**/AggregateRoot.java",
+            "**/DomainEventPublisher.java"
+    ]
+
+    properties {
+        property "sonar.sourceEncoding", "UTF-8"
+        property "sonar.modules", "${modules.join(',')}"
+        property "sonar.sources", "src,deployment,settings.gradle,main.gradle,build.gradle,${modules.collect { "${it}/build.gradle" }.join(',')}"
+        property "sonar.exclusions", analysisExclusions.join(',')
+        property "sonar.coverage.exclusions", coverageExclusions.join(',')
+        property "sonar.tests", "src/test"
+        property "sonar.java.binaries", "**/build/classes/java/main"
+        property "sonar.junit.reportsPath", "**/build/test-results/test"
+        property "sonar.java.coveragePlugin", "jacoco"
+        property "sonar.coverage.jacoco.xmlReportPaths", "build/reports/jacocoMergedReport/jacocoMergedReport.xml"
+        // Habilitar solo si se agrega el plugin de pitest:
+        // property "sonar.pitest.reportPaths", "build/reports/pitest/mutations.xml"
+        // Habilitar solo si algún linter (Checkstyle, SpotBugs, PMD...) genera issues.json:
+        // property "sonar.externalIssuesReportPaths", "build/issues.json"
+    }
+}
+
+apply from: './main.gradle'
