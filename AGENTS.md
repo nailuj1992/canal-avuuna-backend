@@ -51,6 +51,8 @@ infrastructure/entry-points/api-rest              :api-rest        — controlle
 infrastructure/driven-adapters/persistence-jpa    :persistence-jpa — JPA entities + repositories implementing gateways
 infrastructure/driven-adapters/security-jwt       :security-jwt    — session JWT issue/validation, admin allow list
 infrastructure/driven-adapters/youtube-api        :youtube-api     — YouTube Data API v3 client + Shorts detector
+infrastructure/driven-adapters/supabase-storage   :supabase-storage — chapter images and backups (Supabase Storage)
+infrastructure/driven-adapters/discord-webhook    :discord-webhook — chapter announcements (Discord webhook)
 ```
 
 The daily YouTube sync is scheduled in app-service (`config/YoutubeSyncConfig`, `@Scheduled`, cron
@@ -76,7 +78,7 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `identity` | `admin_user`, Flyway history | V1 |
 | `links` | `link` | V2 |
 | `youtube` | `video`, `playlist`, `playlist_video`, `sync_run` | V3 |
-| `stories` | `story`, `book`, `chapter`, `image` | V4–V6 |
+| `stories` | `story`, `book`, `chapter`, `image` | V4–V7 |
 
 Add each new schema to `spring.flyway.schemas` in `application.yaml`. Qualify every object in a migration with its
 schema. Entities declare their schema in
@@ -139,7 +141,7 @@ Steps and variables are in the README.
   Prev/next never cross into another story. Public URLs: `/relatos/<story>/<book>/<chapter>`.
 - Publication is a date, not a flag: `publish_at` NULL = draft, future = scheduled, past = published
   (`ChapterStatus.of`). Public reads filter by `publish_at <= now`, so scheduled chapters appear on their own with no
-  job; the public cache is 60 s. Drafts and scheduled chapters answer 404 publicly. Re-publishing keeps the original
+  job (the Discord announcement job below only notifies); the public cache is 60 s. Drafts and scheduled chapters answer 404 publicly. Re-publishing keeps the original
   date; empty chapters (0 words) cannot be published, scheduled, or emptied once published.
 - `version` is optimistic locking by hand: `PUT /api/admin/chapters/{id}` must send the version it loaded; a stale one
   gets 409 `STY-0419` so an old tab never overwrites newer text. Reordering updates only `position`.
@@ -154,6 +156,17 @@ Steps and variables are in the README.
   node (attrs `src`, `alt`, `align` left/right/center/full, `width` 20–100) is accepted only when `src` starts with
   the bucket's public URL prefix; without storage configured, no image is accepted. Removed images are not deleted
   from the bucket (yet).
+
+- Discord announcements: `ChapterAnnouncementConfig` (`@Scheduled`, every `app.discord.poll-interval`, default 1 min)
+  → `AnnounceReleasedChaptersUseCase` → `ChapterReleaseNotifier` (`DiscordChapterNotifier`). Pending = `publish_at <=
+  now AND announced_at IS NULL` (V7, partial index); a chapter is marked only after Discord accepted the message
+  (at-least-once: a lost mark means a duplicate, never a lost announcement). On failure the run stops and the rest
+  retries in order next run. At most `BATCH` (5) messages per run (webhook rate limit). Chapters released more than
+  `STALE_AFTER` (2 days) ago are marked without announcing. `announced_at` is never cleared, so unpublish + publish
+  does not re-announce. Only `markAnnounced` writes the column; `save` keeps it. The message links to
+  `FRONTEND_URL/share/...` (Discord unfurls the OG tags of `ShareController`) and sets `allowed_mentions` so titles
+  cannot ping anyone; only `DISCORD_CHAPTERS_ROLE_ID` is mentioned. `DISCORD_CHAPTERS_WEBHOOK_URL` is a secret:
+  `DiscordProperties` accepts only `https://discord.com/api/webhooks/...` and never prints it.
 
 ## Phase 6 (polish)
 

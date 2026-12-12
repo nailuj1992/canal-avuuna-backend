@@ -1,6 +1,7 @@
 package co.com.canalavuuna.persistence.story;
 
 import co.com.canalavuuna.model.story.ChapterSummary;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -28,6 +29,13 @@ public interface ChapterJpaRepository extends JpaRepository<ChapterEntity, UUID>
     List<ChapterEntity> findByBookIdOrderByPositionAscCreatedAtAsc(UUID bookId);
 
     Optional<ChapterEntity> findByBookIdAndSlug(UUID bookId, String slug);
+
+    @Query(SUMMARY + "where c.publishAt <= :now and c.announcedAt is null order by c.publishAt, c.position, c.createdAt")
+    List<ChapterSummary> findUnannounced(@Param("now") Instant now, Pageable page);
+
+    @Modifying
+    @Query("update ChapterEntity c set c.announcedAt = :announcedAt where c.id = :id")
+    int markAnnounced(@Param("id") UUID id, @Param("announcedAt") Instant announcedAt);
 
     @Modifying
     @Query("update ChapterEntity c set c.position = :position, c.updatedAt = :updatedAt where c.id = :id")

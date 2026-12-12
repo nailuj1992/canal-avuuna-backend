@@ -8,7 +8,9 @@ import co.com.canalavuuna.model.story.gateways.BookRepository;
 import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.model.story.gateways.StoryRepository;
 
+import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +56,8 @@ final class InMemoryStories {
         }
     };
     final Map<UUID, Chapter> chapters = new LinkedHashMap<>();
+    /** announced_at por capitulo: como en la base, {@code save} no lo toca. */
+    final Map<UUID, Instant> announced = new HashMap<>();
 
     final BookRepository bookRepository = new BookRepository() {
         @Override
@@ -142,6 +146,22 @@ final class InMemoryStories {
         @Override
         public void deleteById(UUID id) {
             chapters.remove(id);
+        }
+
+        @Override
+        public List<ChapterSummary> findUnannounced(Instant now, int limit) {
+            return chapters.values().stream()
+                    .filter(c -> c.getPublishAt() != null && !c.getPublishAt().isAfter(now))
+                    .filter(c -> !announced.containsKey(c.getId()))
+                    .sorted(Comparator.comparing(Chapter::getPublishAt).thenComparingInt(Chapter::getPosition))
+                    .limit(limit).map(ChapterSummary::of).toList();
+        }
+
+        @Override
+        public void markAnnounced(UUID id, Instant announcedAt) {
+            if (chapters.containsKey(id)) {
+                announced.put(id, announcedAt);
+            }
         }
     };
 }

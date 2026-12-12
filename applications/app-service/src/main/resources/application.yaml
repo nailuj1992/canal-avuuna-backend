@@ -117,6 +117,16 @@ app:
     # Diaria, en UTC (09:00 UTC = 04:00 en Colombia). Formato cron de Spring: seg min hora dia mes dia-semana.
     sync-cron: ${YOUTUBE_SYNC_CRON:0 0 9 * * *}
     timeout: 10s
+  discord:
+    # Anuncia en un canal de Discord cada capitulo cuando llega su hora de publicacion (o se publica "ahora").
+    # Webhook del canal: Ajustes del canal -> Integraciones -> Webhooks -> Copiar URL. SECRETA: solo .env o Railway.
+    # Sin webhook no se anuncia nada (y los capitulos quedan pendientes hasta que se configure).
+    chapters-webhook-url: ${DISCORD_CHAPTERS_WEBHOOK_URL:}
+    # Opcional: id de un rol a mencionar en cada anuncio (Discord en modo desarrollador -> clic derecho al rol -> Copiar ID).
+    chapters-role-id: ${DISCORD_CHAPTERS_ROLE_ID:}
+    announcements-enabled: ${DISCORD_ANNOUNCEMENTS_ENABLED:true}
+    poll-interval: PT1M
+    timeout: 10s
   admin:
     # Ids numericos de GitHub separados por comas (https://api.github.com/users/<login> -> "id").
     allowed-github-ids: ${ADMIN_ALLOWED_GITHUB_IDS:}

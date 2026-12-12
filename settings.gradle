@@ -21,6 +21,7 @@ include ':persistence-jpa'
 include ':security-jwt'
 include ':youtube-api'
 include ':supabase-storage'
+include ':discord-webhook'
 
 project(':app-service').projectDir = file('./applications/app-service')
 project(':model').projectDir = file('./domain/model')
@@ -30,3 +31,4 @@ project(':persistence-jpa').projectDir = file('./infrastructure/driven-adapters/
 project(':security-jwt').projectDir = file('./infrastructure/driven-adapters/security-jwt')
 project(':youtube-api').projectDir = file('./infrastructure/driven-adapters/youtube-api')
 project(':supabase-storage').projectDir = file('./infrastructure/driven-adapters/supabase-storage')
+project(':discord-webhook').projectDir = file('./infrastructure/driven-adapters/discord-webhook')

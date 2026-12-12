@@ -119,6 +119,8 @@ aceptan imágenes de ese bucket. Las imágenes que quites de un capítulo siguen
 | `YOUTUBE_SYNC_CRON` | opcional, por defecto `0 0 9 * * *` (09:00 UTC, 04:00 en Colombia) |
 | `SUPABASE_URL` | URL del proyecto de Supabase, para las imágenes de los relatos |
 | `SUPABASE_SERVICE_KEY` | clave secreta de Supabase (secreta; ver "Imágenes de los relatos") |
+| `DISCORD_CHAPTERS_WEBHOOK_URL` | opcional: webhook del canal de Discord donde se anuncian los capítulos (secreta; ver "Anuncios en Discord") |
+| `DISCORD_CHAPTERS_ROLE_ID` | opcional: id de un rol a mencionar en cada anuncio |
 
 La imagen arranca con el perfil `prod`, que se niega a iniciar si falta alguna de estas condiciones (secreto corto,
 cookie sin `Secure`, lista de permitidos vacía, URLs sin https o credenciales de GitHub vacías).
@@ -142,6 +144,30 @@ Si el front queda en `*.pages.dev` y el back en `*.up.railway.app`, son **sitios
 login no funcionaría ahí. Con un **dominio propio** (`canalavuuna.com` para el front y `api.canalavuuna.com` para el
 back) la cookie es del mismo sitio y basta `SameSite=Lax`. Recomendado antes de usar el panel en producción.
 
+## Anuncios en Discord
+
+Cuando un capítulo sale (llega su hora programada o se publica "ahora"), el back lo anuncia en un canal de Discord con
+el enlace `/share/...`, que Discord despliega con el título, el extracto y la imagen del capítulo.
+
+1. En Discord: **Ajustes del canal → Integraciones → Webhooks → Nuevo webhook**. Ponle nombre y avatar (son los que
+   verá el canal) y **Copiar URL del webhook**.
+2. Pon la URL en `DISCORD_CHAPTERS_WEBHOOK_URL` (`.env` en local, variables de Railway en producción). Es **secreta**:
+   quien la tenga puede escribir en el canal. Si se filtra, bórrala en Discord y crea otra.
+3. Opcional: para mencionar a un rol (p. ej. "Lectores") en cada anuncio, activa el modo desarrollador de Discord
+   (Ajustes → Avanzado), haz clic derecho sobre el rol → **Copiar ID**, y ponlo en `DISCORD_CHAPTERS_ROLE_ID`. Ningún
+   otro `@` de un título notifica a nadie.
+
+Cómo funciona:
+
+- Un job revisa cada minuto los capítulos con `publish_at <= now` aún no anunciados (`stories.chapter.announced_at`),
+  los anuncia en orden y los marca. Llegan como mucho ~1 minuto tarde.
+- Si Discord falla, el capítulo queda pendiente y se reintenta al minuto siguiente. Como mucho 5 anuncios por minuto
+  (límite del webhook).
+- Si el back estuvo apagado, al volver anuncia lo que salió mientras tanto, salvo lo que tenga más de 2 días: eso se
+  marca sin anunciar (pasa igual si configuras el webhook cuando ya hay capítulos publicados).
+- Un capítulo se anuncia una sola vez: despublicarlo y volver a publicarlo no lo anuncia de nuevo.
+- Sin webhook no se anuncia nada. `DISCORD_ANNOUNCEMENTS_ENABLED=false` lo apaga sin borrar la URL.
+
 ## Respaldos
 
 - Formato `avuuna-backup` v1 (JSON legible): enlaces, relatos, libros, capítulos con su texto (Tiptap como JSON, también
@@ -149,4 +175,7 @@ back) la cookie es del mismo sitio y basta `SameSite=Lax`. Recomendado antes de 
 - Cada domingo 08:00 UTC (`BACKUP_CRON`) y al arrancar si el último tiene más de 7 días, se guarda uno en el bucket
   **privado** `backups` de Supabase Storage (`SUPABASE_BACKUP_BUCKET`), creado automáticamente. Se conservan 12.
 - Las imágenes ya viven en Supabase Storage y no se copian; el respaldo guarda sus URLs.
-- Restaurar es manual (no hay endpoint): el JSON tiene las mismas columnas que las tablas.
+- Restaurar es manual (no hay endpoint): el JSON tiene las mismas columnas que las tablas. El respaldo no guarda
+  `announced_at`: al restaurar, márcalo en los capítulos ya publicados
+  (`update stories.chapter set announced_at = publish_at where publish_at <= now()`) o se volverían a anunciar los de
+  los últimos 2 días.

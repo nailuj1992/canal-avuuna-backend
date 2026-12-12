@@ -84,7 +84,10 @@ public enum MessagesEnum {
     BACKUP_CREATED(201, "Backup created", "BKP-0002"),
     BACKUP_NOT_FOUND(404, "Backup not found", "BKP-0404"),
     BACKUP_FAILED(502, "The backup could not be stored; try again", "BKP-0502"),
-    BACKUP_STORAGE_NOT_CONFIGURED(503, "Backup storage is not configured: set SUPABASE_URL and SUPABASE_SERVICE_KEY", "BKP-0503");
+    BACKUP_STORAGE_NOT_CONFIGURED(503, "Backup storage is not configured: set SUPABASE_URL and SUPABASE_SERVICE_KEY", "BKP-0503"),
+
+    // Anuncios de capitulos (Discord)
+    ANNOUNCEMENT_FAILED(502, "The chapter announcement could not be sent", "ANN-0502");
 
     private final int code;
     private final String message;

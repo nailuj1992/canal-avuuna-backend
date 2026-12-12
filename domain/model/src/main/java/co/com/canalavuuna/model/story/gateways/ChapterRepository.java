@@ -3,6 +3,7 @@ package co.com.canalavuuna.model.story.gateways;
 import co.com.canalavuuna.model.story.Chapter;
 import co.com.canalavuuna.model.story.ChapterSummary;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,4 +31,13 @@ public interface ChapterRepository {
     void savePositions(List<Chapter> chapters);
 
     void deleteById(UUID id);
+
+    /**
+     * Capitulos ya publicados ({@code publishAt <= now}) que aun no se anunciaron, del mas antiguo al mas nuevo, como
+     * mucho {@code limit}.
+     */
+    List<ChapterSummary> findUnannounced(Instant now, int limit);
+
+    /** Solo marca el anuncio: no toca el texto, la version ni la fecha de cambio. */
+    void markAnnounced(UUID id, Instant announcedAt);
 }
