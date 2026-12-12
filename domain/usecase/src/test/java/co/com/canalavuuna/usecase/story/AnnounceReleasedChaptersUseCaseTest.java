@@ -8,15 +8,13 @@ import co.com.canalavuuna.model.story.ChapterDraft;
 import co.com.canalavuuna.model.story.ChapterRelease;
 import co.com.canalavuuna.model.story.Story;
 import co.com.canalavuuna.model.story.StoryDraft;
-import co.com.canalavuuna.model.story.exceptions.AnnouncementFailedException;
-import co.com.canalavuuna.model.story.gateways.ChapterReleaseNotifier;
+import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
+import co.com.canalavuuna.usecase.discord.DiscordFakes;
 import co.com.canalavuuna.usecase.story.ManageChaptersUseCase.PublicationMode;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,7 +25,8 @@ class AnnounceReleasedChaptersUseCaseTest {
     private static final String TEXT = "{\"type\":\"doc\"}";
     private final StepClock clock = new StepClock(Instant.parse("2026-12-10T10:00:00Z"));
     private final InMemoryStories store = new InMemoryStories();
-    private final FakeNotifier discord = new FakeNotifier();
+    private final DiscordFakes.Client discord = new DiscordFakes.Client();
+    private final DiscordFakes.Channels channels = new DiscordFakes.Channels();
     private final ManageStoriesUseCase stories = new ManageStoriesUseCase(store.storyRepository,
             store.bookRepository, UUID::randomUUID, clock);
     private final ManageBooksUseCase books = new ManageBooksUseCase(store.storyRepository, store.bookRepository,
@@ -35,9 +34,13 @@ class AnnounceReleasedChaptersUseCaseTest {
     private final ManageChaptersUseCase chapters = new ManageChaptersUseCase(store.bookRepository,
             store.chapterRepository, UUID::randomUUID, clock);
     private final AnnounceReleasedChaptersUseCase announce = new AnnounceReleasedChaptersUseCase(
-            store.chapterRepository, store.bookRepository, store.storyRepository, discord, clock);
+            store.chapterRepository, store.bookRepository, store.storyRepository, channels, discord, clock);
     private final Story saga = stories.create(new StoryDraft("El Legado de la Luz", "saga", null));
     private final Book book = books.create(saga.getId(), new BookDraft(BookKind.BOOK, "Libro uno", "libro-1", null));
+
+    {
+        channels.current = DiscordFakes.channel("111", "222", clock.instant());
+    }
 
     private Chapter chapter(String slug) {
         return chapters.create(book.getId(), new ChapterDraft("Capitulo " + slug, slug, TEXT, 100));
@@ -54,13 +57,13 @@ class AnnounceReleasedChaptersUseCaseTest {
         schedule("cap-1", Duration.ofHours(2));
 
         assertThat(announce.execute()).isZero();
-        assertThat(discord.sent).isEmpty();
+        assertThat(discord.announced).isEmpty();
 
         clock.advance(Duration.ofHours(2));
         assertThat(announce.execute()).isEqualTo(1);
         assertThat(announce.execute()).isZero();
 
-        assertThat(discord.sent).singleElement().satisfies(r -> {
+        assertThat(discord.announced).singleElement().satisfies(r -> {
             assertThat(r.storyTitle()).isEqualTo("El Legado de la Luz");
             assertThat(r.storySlug()).isEqualTo("saga");
             assertThat(r.bookTitle()).isEqualTo("Libro uno");
@@ -79,7 +82,7 @@ class AnnounceReleasedChaptersUseCaseTest {
 
         announce.execute();
 
-        assertThat(discord.sent).extracting(ChapterRelease::chapterSlug).containsExactly("ya");
+        assertThat(discord.announced).extracting(ChapterRelease::chapterSlug).containsExactly("ya");
     }
 
     @Test
@@ -89,11 +92,14 @@ class AnnounceReleasedChaptersUseCaseTest {
         clock.advance(Duration.ofMinutes(5));
         discord.failNext = true;
 
-        assertThatThrownBy(announce::execute).isInstanceOf(AnnouncementFailedException.class);
-        assertThat(discord.sent).isEmpty();
+        assertThatThrownBy(announce::execute).isInstanceOf(DiscordRequestFailedException.class);
+        assertThat(discord.announced).isEmpty();
+        assertThat(channels.current.lastError()).isEqualTo("HTTP 500: boom");
+        assertThat(channels.current.lastErrorAt()).isEqualTo(clock.instant());
 
         assertThat(announce.execute()).isEqualTo(2);
-        assertThat(discord.sent).extracting(ChapterRelease::chapterSlug).containsExactly("cap-1", "cap-2");
+        assertThat(discord.announced).extracting(ChapterRelease::chapterSlug).containsExactly("cap-1", "cap-2");
+        assertThat(channels.current.lastError()).isNull();
     }
 
     @Test
@@ -105,7 +111,7 @@ class AnnounceReleasedChaptersUseCaseTest {
 
         assertThat(announce.execute()).isEqualTo(AnnounceReleasedChaptersUseCase.BATCH);
         assertThat(announce.execute()).isEqualTo(2);
-        assertThat(discord.sent).extracting(ChapterRelease::chapterSlug).startsWith("cap-0", "cap-1");
+        assertThat(discord.announced).extracting(ChapterRelease::chapterSlug).startsWith("cap-0", "cap-1");
     }
 
     @Test
@@ -119,19 +125,19 @@ class AnnounceReleasedChaptersUseCaseTest {
         chapters.changePublication(chapter.getId(), PublicationMode.NOW, null);
         announce.execute();
 
-        assertThat(discord.sent).hasSize(1);
+        assertThat(discord.announced).hasSize(1);
     }
 
     @Test
-    void withoutDestinationNothingIsMarkedSoItIsAnnouncedOnceConfigured() {
+    void withoutChannelNothingIsMarkedSoItIsAnnouncedOnceConnected() {
         schedule("cap-1", Duration.ofMinutes(1));
         clock.advance(Duration.ofMinutes(2));
-        discord.configured = false;
+        channels.current = null;
 
         assertThat(announce.execute()).isZero();
         assertThat(store.announced).isEmpty();
 
-        discord.configured = true;
+        channels.current = DiscordFakes.channel("111", "222", clock.instant());
         assertThat(announce.execute()).isEqualTo(1);
     }
 
@@ -146,27 +152,7 @@ class AnnounceReleasedChaptersUseCaseTest {
 
         assertThat(announce.execute()).isEqualTo(1);
 
-        assertThat(discord.sent).extracting(ChapterRelease::chapterSlug).containsExactly("nuevo");
+        assertThat(discord.announced).extracting(ChapterRelease::chapterSlug).containsExactly("nuevo");
         assertThat(store.announced).hasSize(AnnounceReleasedChaptersUseCase.BATCH + 4);
-    }
-
-    private static final class FakeNotifier implements ChapterReleaseNotifier {
-        final List<ChapterRelease> sent = new ArrayList<>();
-        boolean configured = true;
-        boolean failNext;
-
-        @Override
-        public boolean isConfigured() {
-            return configured;
-        }
-
-        @Override
-        public void announce(ChapterRelease release) {
-            if (failNext) {
-                failNext = false;
-                throw new AnnouncementFailedException("HTTP 500", null);
-            }
-            sent.add(release);
-        }
     }
 }

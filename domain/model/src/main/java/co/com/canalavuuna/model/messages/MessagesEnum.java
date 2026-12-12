@@ -86,8 +86,15 @@ public enum MessagesEnum {
     BACKUP_FAILED(502, "The backup could not be stored; try again", "BKP-0502"),
     BACKUP_STORAGE_NOT_CONFIGURED(503, "Backup storage is not configured: set SUPABASE_URL and SUPABASE_SERVICE_KEY", "BKP-0503"),
 
-    // Anuncios de capitulos (Discord)
-    ANNOUNCEMENT_FAILED(502, "The chapter announcement could not be sent", "ANN-0502");
+    // Discord: canal donde se anuncian los capitulos
+    DISCORD_STATUS_FETCHED(200, "Discord status retrieved", "DSC-0001"),
+    DISCORD_UPDATED(200, "Discord settings saved", "DSC-0002"),
+    DISCORD_DISCONNECTED(200, "Discord channel disconnected", "DSC-0003"),
+    DISCORD_TEST_SENT(200, "Test message sent", "DSC-0004"),
+    DISCORD_INVALID_ROLE(400, "The role must be the numeric id of a Discord role", "DSC-0400"),
+    DISCORD_NOT_CONNECTED(409, "No Discord channel is connected", "DSC-0409"),
+    DISCORD_REQUEST_FAILED(502, "Discord did not accept the request; try again", "DSC-0502"),
+    DISCORD_NOT_CONFIGURED(503, "Discord is not configured: set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET", "DSC-0503");
 
     private final int code;
     private final String message;

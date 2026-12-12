@@ -119,8 +119,7 @@ aceptan imágenes de ese bucket. Las imágenes que quites de un capítulo siguen
 | `YOUTUBE_SYNC_CRON` | opcional, por defecto `0 0 9 * * *` (09:00 UTC, 04:00 en Colombia) |
 | `SUPABASE_URL` | URL del proyecto de Supabase, para las imágenes de los relatos |
 | `SUPABASE_SERVICE_KEY` | clave secreta de Supabase (secreta; ver "Imágenes de los relatos") |
-| `DISCORD_CHAPTERS_WEBHOOK_URL` | opcional: webhook del canal de Discord donde se anuncian los capítulos (secreta; ver "Anuncios en Discord") |
-| `DISCORD_CHAPTERS_ROLE_ID` | opcional: id de un rol a mencionar en cada anuncio |
+| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | opcional: aplicación de Discord para conectar el canal de anuncios desde el panel (el secreto es secreto; ver "Anuncios en Discord") |
 
 La imagen arranca con el perfil `prod`, que se niega a iniciar si falta alguna de estas condiciones (secreto corto,
 cookie sin `Secure`, lista de permitidos vacía, URLs sin https o credenciales de GitHub vacías).
@@ -147,26 +146,32 @@ back) la cookie es del mismo sitio y basta `SameSite=Lax`. Recomendado antes de 
 ## Anuncios en Discord
 
 Cuando un capítulo sale (llega su hora programada o se publica "ahora"), el back lo anuncia en un canal de Discord con
-el enlace `/share/...`, que Discord despliega con el título, el extracto y la imagen del capítulo.
+el enlace `/share/...`, que Discord despliega con el título, el extracto y la imagen del capítulo. El canal se elige
+desde el panel (`/admin/discord`); el back solo necesita una aplicación de Discord, una vez:
 
-1. En Discord: **Ajustes del canal → Integraciones → Webhooks → Nuevo webhook**. Ponle nombre y avatar (son los que
-   verá el canal) y **Copiar URL del webhook**.
-2. Pon la URL en `DISCORD_CHAPTERS_WEBHOOK_URL` (`.env` en local, variables de Railway en producción). Es **secreta**:
-   quien la tenga puede escribir en el canal. Si se filtra, bórrala en Discord y crea otra.
-3. Opcional: para mencionar a un rol (p. ej. "Lectores") en cada anuncio, activa el modo desarrollador de Discord
-   (Ajustes → Avanzado), haz clic derecho sobre el rol → **Copiar ID**, y ponlo en `DISCORD_CHAPTERS_ROLE_ID`. Ningún
-   otro `@` de un título notifica a nadie.
+1. [Discord Developer Portal](https://discord.com/developers/applications) → **New Application** (p. ej.
+   "Avuuna & Náiluj"). Su nombre e icono son los que verá quien autorice la conexión. No hace falta bot.
+2. En **OAuth2**: copia el **Client ID** y genera el **Client Secret**. En **Redirects** añade
+   `<PUBLIC_URL>/api/admin/discord/callback` (producción: `https://<dominio-del-front>/api/admin/discord/callback`, que
+   pasa por el proxy de Vercel; local: `http://localhost:8080/api/admin/discord/callback`).
+3. Pon `DISCORD_CLIENT_ID` y `DISCORD_CLIENT_SECRET` en `.env` / Railway. El secreto es **secreto**.
+4. En el panel, **Discord → Conectar con Discord**: Discord te pide el servidor y el canal (necesitas permiso de
+   gestionar webhooks ahí) y crea un webhook en ese canal. Desde el panel también puedes elegir un rol a mencionar,
+   enviar un mensaje de prueba, cambiar de canal o desconectar (borra el webhook).
+
+El webhook queda en `discord.channel` (V8). Su token permite escribir en el canal: nunca sale por la API, no entra en
+los respaldos ni en los logs.
 
 Cómo funciona:
 
 - Un job revisa cada minuto los capítulos con `publish_at <= now` aún no anunciados (`stories.chapter.announced_at`),
   los anuncia en orden y los marca. Llegan como mucho ~1 minuto tarde.
-- Si Discord falla, el capítulo queda pendiente y se reintenta al minuto siguiente. Como mucho 5 anuncios por minuto
-  (límite del webhook).
+- Si Discord falla, el capítulo queda pendiente y se reintenta al minuto siguiente; el error se ve en el panel (p. ej.
+  si alguien borró el webhook en Discord: hay que reconectar). Como mucho 5 anuncios por minuto (límite del webhook).
 - Si el back estuvo apagado, al volver anuncia lo que salió mientras tanto, salvo lo que tenga más de 2 días: eso se
-  marca sin anunciar (pasa igual si configuras el webhook cuando ya hay capítulos publicados).
+  marca sin anunciar (pasa igual si conectas el canal cuando ya hay capítulos publicados).
 - Un capítulo se anuncia una sola vez: despublicarlo y volver a publicarlo no lo anuncia de nuevo.
-- Sin webhook no se anuncia nada. `DISCORD_ANNOUNCEMENTS_ENABLED=false` lo apaga sin borrar la URL.
+- Sin canal conectado no se anuncia nada. `DISCORD_ANNOUNCEMENTS_ENABLED=false` apaga el job.
 
 ## Respaldos
 
