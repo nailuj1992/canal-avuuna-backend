@@ -23,14 +23,17 @@ public class ManageDiscordChannelUseCase {
     private final MessageTemplateRepository templates;
     private final DiscordClient discord;
     private final DeliverAnnouncementUseCase delivery;
+    private final SampleAnnouncementUseCase samples;
     private final Clock clock;
 
     public ManageDiscordChannelUseCase(DiscordChannelRepository channels, MessageTemplateRepository templates,
-                                       DiscordClient discord, DeliverAnnouncementUseCase delivery, Clock clock) {
+                                       DiscordClient discord, DeliverAnnouncementUseCase delivery,
+                                       SampleAnnouncementUseCase samples, Clock clock) {
         this.channels = channels;
         this.templates = templates;
         this.discord = discord;
         this.delivery = delivery;
+        this.samples = samples;
         this.clock = clock;
     }
 
@@ -56,12 +59,13 @@ public class ManageDiscordChannelUseCase {
     }
 
     /**
-     * Envia al canal de ese tipo su mensaje con datos de ejemplo. La mencion se ve pero no notifica a nadie. El
-     * resultado queda como "ultimo envio" en el panel.
+     * Envia al canal de ese tipo su mensaje con contenido real (el ultimo capitulo, video o Short, el canal de Twitch)
+     * o, si no hay, de ejemplo. La mencion se ve pero no notifica a nadie. El resultado queda como "ultimo envio" en el
+     * panel.
      */
     public void sendTest(MessageKind kind) {
         DiscordChannel channel = channels.find(kind.purpose()).orElseThrow(DiscordNotConnectedException::new);
-        delivery.send(channel, templates.find(kind).render(kind.sample()), false);
+        delivery.send(channel, templates.find(kind).render(samples.variables(kind)), false);
     }
 
     /** Deja de anunciar ahi y borra el webhook en Discord. Sin canal conectado no hace nada. */

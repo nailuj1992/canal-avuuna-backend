@@ -8,6 +8,11 @@ import co.com.canalavuuna.model.discord.MessageTemplate;
 import co.com.canalavuuna.model.discord.exceptions.DiscordNotConfiguredException;
 import co.com.canalavuuna.model.discord.exceptions.DiscordNotConnectedException;
 import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
+import co.com.canalavuuna.model.story.gateways.BookRepository;
+import co.com.canalavuuna.model.story.gateways.ChapterRepository;
+import co.com.canalavuuna.model.story.gateways.StoryRepository;
+import co.com.canalavuuna.model.twitch.gateways.TwitchSubscriptionRepository;
+import co.com.canalavuuna.model.youtube.gateways.VideoCatalogRepository;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -26,8 +31,13 @@ class ManageDiscordChannelUseCaseTest {
     private final DiscordFakes.Setup setup = new DiscordFakes.Setup(Clock.fixed(NOW, ZoneOffset.UTC));
     private final DiscordFakes.Channels channels = setup.channels;
     private final DiscordFakes.Client discord = setup.client;
+    private final SampleAnnouncementUseCase samples = new SampleAnnouncementUseCase(
+            Stubs.empty(ChapterRepository.class), Stubs.empty(BookRepository.class),
+            Stubs.empty(StoryRepository.class), (story, book, chapter) -> "https://front.test/share/" + chapter,
+            Stubs.empty(VideoCatalogRepository.class), Stubs.empty(TwitchSubscriptionRepository.class),
+            Clock.fixed(NOW, ZoneOffset.UTC));
     private final ManageDiscordChannelUseCase manage = new ManageDiscordChannelUseCase(channels, setup.templates,
-            discord, setup.delivery, Clock.fixed(NOW, ZoneOffset.UTC));
+            discord, setup.delivery, samples, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void connectsOneChannelPerPurpose() {
@@ -75,7 +85,7 @@ class ManageDiscordChannelUseCaseTest {
     }
 
     @Test
-    void testMessageUsesTheTemplateWithSampleDataWithoutNotifyingAndRecordsTheResult() {
+    void withoutContentTheTestUsesSampleDataWithoutNotifyingAndRecordsTheResult() {
         assertThatThrownBy(() -> manage.sendTest(MessageKind.PREMIERE))
                 .isInstanceOf(DiscordNotConnectedException.class);
         channels.save(DiscordFakes.channel(YOUTUBE, "111", "222", NOW));
