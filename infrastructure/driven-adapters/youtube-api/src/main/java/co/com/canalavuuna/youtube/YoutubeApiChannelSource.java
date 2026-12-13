@@ -3,7 +3,9 @@ package co.com.canalavuuna.youtube;
 import co.com.canalavuuna.model.exception.TechnicalException;
 import co.com.canalavuuna.model.messages.MessagesEnum;
 import co.com.canalavuuna.model.youtube.ChannelSnapshot;
+import co.com.canalavuuna.model.youtube.LiveStatus;
 import co.com.canalavuuna.model.youtube.Playlist;
+import co.com.canalavuuna.model.youtube.UploadState;
 import co.com.canalavuuna.model.youtube.VideoDetails;
 import co.com.canalavuuna.model.youtube.gateways.YoutubeChannelSource;
 import org.springframework.stereotype.Component;
@@ -24,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -44,6 +47,8 @@ public class YoutubeApiChannelSource implements YoutubeChannelSource {
     private final YoutubeProperties properties;
     private final HttpClient http;
     private final JsonMapper json = JsonMapper.builder().build();
+    /** La lista de subidas de un canal no cambia: se pide una vez (el job de anuncios la usa cada pocos minutos). */
+    private final AtomicReference<String> uploadsPlaylist = new AtomicReference<>();
 
     public YoutubeApiChannelSource(YoutubeProperties properties) {
         this.properties = properties;
@@ -68,6 +73,73 @@ public class YoutubeApiChannelSource implements YoutubeChannelSource {
                 item -> uploadIds.add(item.path("contentDetails").path("videoId").asString()));
         List<VideoDetails> videos = fetchVideos(uploadIds.stream().distinct().toList());
         return new ChannelSnapshot(videos, fetchPlaylists());
+    }
+
+    /** Coste: 1 unidad. */
+    @Override
+    public List<String> latestUploadIds(int max) {
+        String uploads = uploadsPlaylist.get();
+        if (uploads == null) {
+            uploads = uploadsPlaylistId();
+            uploadsPlaylist.set(uploads);
+        }
+        Map<String, String> query = Map.of("part", "contentDetails", "playlistId", uploads,
+                "maxResults", String.valueOf(Math.clamp(max, 1, PAGE_SIZE)));
+        Optional<JsonNode> page = get("playlistItems", query);
+        if (page.isEmpty()) {
+            // La lista no existe: el id guardado ya no vale (otro canal configurado); se vuelve a pedir.
+            uploadsPlaylist.set(null);
+            return List.of();
+        }
+        List<String> ids = new ArrayList<>();
+        for (JsonNode item : page.get().path("items")) {
+            String id = item.path("contentDetails").path("videoId").asString("");
+            if (!id.isBlank() && !ids.contains(id)) {
+                ids.add(id);
+            }
+        }
+        return ids;
+    }
+
+    /** Coste: 1 unidad por cada 50 videos. */
+    @Override
+    public List<UploadState> fetchUploadStates(List<String> videoIds) {
+        List<UploadState> states = new ArrayList<>(videoIds.size());
+        for (int from = 0; from < videoIds.size(); from += PAGE_SIZE) {
+            String batch = String.join(",", videoIds.subList(from, Math.min(from + PAGE_SIZE, videoIds.size())));
+            Optional<JsonNode> page = get("videos", Map.of("part", "snippet,contentDetails,liveStreamingDetails,status",
+                    "id", batch, "maxResults", String.valueOf(PAGE_SIZE)));
+            page.ifPresent(p -> p.path("items").forEach(item -> toUploadState(item).ifPresent(states::add)));
+        }
+        return states;
+    }
+
+    /** Solo los publicos: un video privado o sin listar no se anuncia. */
+    static Optional<UploadState> toUploadState(JsonNode item) {
+        if (!"public".equals(item.path("status").path("privacyStatus").asString(""))) {
+            return Optional.empty();
+        }
+        JsonNode snippet = item.path("snippet");
+        LiveStatus live = switch (snippet.path("liveBroadcastContent").asString("none")) {
+            case "live" -> LiveStatus.LIVE;
+            case "upcoming" -> LiveStatus.UPCOMING;
+            default -> LiveStatus.NONE;
+        };
+        return Optional.of(new UploadState(
+                item.path("id").asString(),
+                truncate(snippet.path("title").asString(""), MAX_TITLE),
+                instant(snippet.path("publishedAt").asString("")),
+                durationSeconds(item.path("contentDetails").path("duration").asString("")),
+                live,
+                instant(item.path("liveStreamingDetails").path("scheduledStartTime").asString(""))));
+    }
+
+    private static Instant instant(String value) {
+        try {
+            return value.isBlank() ? null : Instant.parse(value);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private String uploadsPlaylistId() {

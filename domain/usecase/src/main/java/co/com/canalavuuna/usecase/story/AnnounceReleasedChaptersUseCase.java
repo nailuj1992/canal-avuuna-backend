@@ -1,9 +1,8 @@
 package co.com.canalavuuna.usecase.story;
 
 import co.com.canalavuuna.model.discord.DiscordChannel;
-import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
-import co.com.canalavuuna.model.discord.gateways.DiscordChannelRepository;
-import co.com.canalavuuna.model.discord.gateways.DiscordClient;
+import co.com.canalavuuna.model.discord.DiscordPurpose;
+import co.com.canalavuuna.model.site.gateways.SiteLinks;
 import co.com.canalavuuna.model.story.Book;
 import co.com.canalavuuna.model.story.ChapterRelease;
 import co.com.canalavuuna.model.story.ChapterSummary;
@@ -11,6 +10,7 @@ import co.com.canalavuuna.model.story.Story;
 import co.com.canalavuuna.model.story.gateways.BookRepository;
 import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.model.story.gateways.StoryRepository;
+import co.com.canalavuuna.usecase.discord.DeliverAnnouncementUseCase;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Anuncia en el canal de Discord conectado desde el panel los capitulos cuya hora de publicacion ya llego y que aun no se anunciaron. Lo llama un job cada
- * minuto, asi que cubre por igual los programados y los publicados "ahora", y tambien los que salieron mientras el back
+ * Anuncia en el canal de Discord de capitulos los que ya llegaron a su hora de publicacion y aun no se anunciaron. Lo
+ * llama un job cada minuto, asi que cubre por igual los programados y los publicados "ahora", y tambien los que salieron mientras el back
  * estaba apagado (si no salieron hace mas de {@link #STALE_AFTER}).
  *
  * <p>Un capitulo se marca como anunciado solo despues de que el destino acepto el aviso: si el envio falla, se detiene
@@ -45,41 +45,26 @@ public class AnnounceReleasedChaptersUseCase {
     private final ChapterRepository chapters;
     private final BookRepository books;
     private final StoryRepository stories;
-    private final DiscordChannelRepository channels;
-    private final DiscordClient discord;
+    private final SiteLinks links;
+    private final DeliverAnnouncementUseCase delivery;
     private final Clock clock;
 
     public AnnounceReleasedChaptersUseCase(ChapterRepository chapters, BookRepository books, StoryRepository stories,
-                                           DiscordChannelRepository channels, DiscordClient discord, Clock clock) {
+                                           SiteLinks links, DeliverAnnouncementUseCase delivery, Clock clock) {
         this.chapters = chapters;
         this.books = books;
         this.stories = stories;
-        this.channels = channels;
-        this.discord = discord;
+        this.links = links;
+        this.delivery = delivery;
         this.clock = clock;
     }
 
     /**
      * @return cuantos capitulos se anunciaron en esta pasada. Sin canal conectado no hace nada y los capitulos quedan
-     * pendientes.
+     * pendientes. Si Discord rechaza un envio, lanza {@code DiscordRequestFailedException} (el error queda en el panel).
      */
     public int execute() {
-        DiscordChannel channel = channels.find().orElse(null);
-        if (channel == null) {
-            return 0;
-        }
-        int announced;
-        try {
-            announced = announceTo(channel);
-        } catch (DiscordRequestFailedException e) {
-            // Visible en el panel (p. ej. el webhook se borro en Discord: hay que reconectar).
-            channels.recordResult(channel.webhookId(), e.getDetail(), clock.instant());
-            throw e;
-        }
-        if (announced > 0 && channel.lastError() != null) {
-            channels.recordResult(channel.webhookId(), null, clock.instant());
-        }
-        return announced;
+        return delivery.channel(DiscordPurpose.CHAPTERS).map(this::announceTo).orElse(0);
     }
 
     private int announceTo(DiscordChannel channel) {
@@ -99,7 +84,7 @@ public class AnnounceReleasedChaptersUseCase {
                     if (announced == BATCH) {
                         return announced;
                     }
-                    discord.announce(channel, release.get());
+                    delivery.deliver(channel, release.get());
                     announced++;
                 }
                 // Viejo, o sin libro o relato (borrado entre la consulta y aqui): se marca sin anunciar.
@@ -115,7 +100,8 @@ public class AnnounceReleasedChaptersUseCase {
         if (book.isEmpty() || story.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(new ChapterRelease(chapter.id(), story.get().getTitle(), story.get().getSlug(),
-                book.get().getTitle(), book.get().getSlug(), chapter.title(), chapter.slug(), chapter.publishAt()));
+        String url = links.chapterShareUrl(story.get().getSlug(), book.get().getSlug(), chapter.slug());
+        return Optional.of(new ChapterRelease(chapter.id(), story.get().getTitle(), book.get().getTitle(),
+                chapter.title(), url, chapter.publishAt()));
     }
 }

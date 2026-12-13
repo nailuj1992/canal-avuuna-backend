@@ -1,0 +1,60 @@
+package co.com.canalavuuna.model.discord;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Cada tipo de anuncio, con el canal al que va, las variables que admite su plantilla, el texto por defecto y datos de
+ * ejemplo (para la vista previa y el mensaje de prueba). Toda plantilla debe llevar {@code {enlace}}: es lo que Discord
+ * despliega con la vista previa.
+ */
+public enum MessageKind {
+
+    CHAPTER(DiscordPurpose.CHAPTERS, List.of("relato", "libro", "capitulo", "enlace"),
+            "📖 Nuevo capítulo de **{relato}** · {libro}\n## {capitulo}\n{enlace}",
+            Map.of("relato", "El Legado de la Luz", "libro", "Libro uno", "capitulo", "El despertar",
+                    "enlace", "https://canal-avuuna.vercel.app/relatos")),
+    VIDEO(DiscordPurpose.YOUTUBE, List.of("titulo", "enlace"),
+            "📺 ¡Nuevo video!\n## {titulo}\n{enlace}",
+            Map.of("titulo", "Título de ejemplo", "enlace", "https://www.youtube.com/@avuuna")),
+    SHORT(DiscordPurpose.YOUTUBE, List.of("titulo", "enlace"),
+            "📱 Nuevo Short: **{titulo}**\n{enlace}",
+            Map.of("titulo", "Short de ejemplo", "enlace", "https://www.youtube.com/@avuuna/shorts")),
+    PREMIERE(DiscordPurpose.YOUTUBE, List.of("titulo", "enlace"),
+            "🎬 ¡El estreno ya empezó!\n## {titulo}\n{enlace}",
+            Map.of("titulo", "Estreno de ejemplo", "enlace", "https://www.youtube.com/@avuuna")),
+    LIVE(DiscordPurpose.LIVE, List.of("canal", "titulo", "juego", "enlace"),
+            "🔴 **{canal}** está en directo en Twitch\n## {titulo}\n🎮 {juego}\n{enlace}",
+            Map.of("canal", "Náiluj", "titulo", "Directo de ejemplo", "juego", "Just Chatting",
+                    "enlace", "https://www.twitch.tv/"));
+
+    public static final String LINK = "enlace";
+
+    private final DiscordPurpose purpose;
+    private final List<String> variables;
+    private final String defaultText;
+    private final Map<String, String> sample;
+
+    MessageKind(DiscordPurpose purpose, List<String> variables, String defaultText, Map<String, String> sample) {
+        this.purpose = purpose;
+        this.variables = variables;
+        this.defaultText = defaultText;
+        this.sample = sample;
+    }
+
+    public DiscordPurpose purpose() {
+        return purpose;
+    }
+
+    public List<String> variables() {
+        return variables;
+    }
+
+    public String defaultText() {
+        return defaultText;
+    }
+
+    public Map<String, String> sample() {
+        return sample;
+    }
+}

@@ -71,6 +71,8 @@ public class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/oauth2/**", "/login/oauth2/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/public/**").permitAll()
+                        // Avisos de Twitch (EventSub): sin sesion, pero firmados; el controlador comprueba la firma.
+                        .requestMatchers(HttpMethod.POST, "/api/public/twitch/eventsub").permitAll()
                         // Vista previa al compartir (Open Graph) y sitemap: HTML/XML publico, sin sesion.
                         .requestMatchers(HttpMethod.GET, "/share/**", "/sitemap.xml").permitAll()
                         // Cerrar sesion debe funcionar aunque el token ya haya vencido: solo borra la cookie.

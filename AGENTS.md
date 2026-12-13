@@ -52,7 +52,8 @@ infrastructure/driven-adapters/persistence-jpa    :persistence-jpa — JPA entit
 infrastructure/driven-adapters/security-jwt       :security-jwt    — session JWT issue/validation, admin allow list
 infrastructure/driven-adapters/youtube-api        :youtube-api     — YouTube Data API v3 client + Shorts detector
 infrastructure/driven-adapters/supabase-storage   :supabase-storage — chapter images and backups (Supabase Storage)
-infrastructure/driven-adapters/discord-webhook    :discord-webhook — Discord API: OAuth2 webhook connection, announcements
+infrastructure/driven-adapters/discord-webhook    :discord-webhook — Discord API: OAuth2 webhook connection, messages
+infrastructure/driven-adapters/twitch-api         :twitch-api      — Twitch Helix (app token) + EventSub subscriptions
 ```
 
 The daily YouTube sync is scheduled in app-service (`config/YoutubeSyncConfig`, `@Scheduled`, cron
@@ -79,7 +80,9 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `links` | `link` | V2 |
 | `youtube` | `video`, `playlist`, `playlist_video`, `sync_run` | V3 |
 | `stories` | `story`, `book`, `chapter`, `image` | V4–V7 |
-| `discord` | `channel` (announcement webhook) | V8 |
+| `discord` | `webhook` (one per purpose), `message_template`; `channel` is the pre-V9 table, kept only for the previous deploy (drop it in a later migration) | V8–V9 |
+| `youtube` (announcements) | `upload_announcement` | V9 |
+| `twitch` | `subscription` (EventSub, one row) | V9 |
 
 Add each new schema to `spring.flyway.schemas` in `application.yaml`. Qualify every object in a migration with its
 schema. Entities declare their schema in
@@ -158,23 +161,48 @@ Steps and variables are in the README.
   the bucket's public URL prefix; without storage configured, no image is accepted. Removed images are not deleted
   from the bucket (yet).
 
-- Discord announcements: `ChapterAnnouncementConfig` (`@Scheduled`, every `app.discord.poll-interval`, default 1 min)
-  → `AnnounceReleasedChaptersUseCase` → `DiscordClient` (`DiscordApiClient`). Pending = `publish_at <= now AND
-  announced_at IS NULL` (V7, partial index); a chapter is marked only after Discord accepted the message
-  (at-least-once: a lost mark means a duplicate, never a lost announcement). On failure the run stops, the rest
-  retries in order next run and the error is stored on the channel (`recordResult`, shown in the panel). At most
-  `BATCH` (5) messages per run (webhook rate limit). Chapters released more than `STALE_AFTER` (2 days) ago are marked
-  without announcing. `announced_at` is never cleared, so unpublish + publish does not re-announce. Only
-  `markAnnounced` writes the column; `save` keeps it. The message links to `FRONTEND_URL/share/...` (Discord unfurls
-  the OG tags of `ShareController`) and sets `allowed_mentions` so titles cannot ping anyone; only the channel's
-  `roleId` is mentioned.
-- The channel is connected from the panel (`AdminDiscordController`, `ManageDiscordChannelUseCase`): `GET /connect`
-  stores a random `state` in an HttpOnly cookie (`ca_discord_state`, path = callback) and redirects to Discord OAuth2
-  with scope `webhook.incoming` (Discord asks for server and channel; no bot). `GET /callback` (under `/api/admin/**`,
-  reached through the front proxy because `PUBLIC_URL` is the front) checks the state, exchanges the code with
-  `DISCORD_CLIENT_ID`/`DISCORD_CLIENT_SECRET` and stores the webhook in `discord.channel` (V8, one row). It always
-  redirects to `FRONTEND_URL/admin/discord?connected=1|error=<fixed code>`. The webhook token is a secret: never in API
-  responses, logs, exception messages or backups; `DiscordChannel` validates id/token before they go into a URL.
+- Discord announcements go to one channel per `DiscordPurpose` (CHAPTERS, YOUTUBE, LIVE; `discord.webhook`, PK
+  purpose, V9). Every announcement is an `Announcement` (`MessageKind` + variables) delivered by
+  `DeliverAnnouncementUseCase`: it renders the kind's `MessageTemplate` (`discord.message_template`, text NULL = the
+  default in `MessageKind`), sends it and stores the result on the channel (`recordResult`, shown in the panel).
+  `MessageTemplate` validates (must contain `{enlace}`, only the kind's variables, <= 1800 chars), escapes variable
+  values (not the link) and drops a line whose variable is empty and leaves no text. Only the mention chosen in the
+  panel can notify (`allowed_mentions`); test messages (`notify=false`) notify nobody. Adding a variable or kind:
+  update `MessageKind`, its sample and the CHECK constraint (new migration).
+- Chapters: `ChapterAnnouncementConfig` (`@Scheduled`, every `app.discord.poll-interval`, default 1 min)
+  → `AnnounceReleasedChaptersUseCase`. Pending = `publish_at <= now AND announced_at IS NULL` (V7, partial index); a
+  chapter is marked only after Discord accepted the message (at-least-once: a lost mark means a duplicate, never a lost
+  announcement). On failure the run stops and the rest retries in order next run. At most `BATCH` (5) messages per run
+  (webhook rate limit). Chapters released more than `STALE_AFTER` (2 days) ago are marked without announcing.
+  `announced_at` is never cleared, so unpublish + publish does not re-announce. Only `markAnnounced` writes the column;
+  `save` keeps it. The link is `SiteLinks.chapterShareUrl` (`FrontendUrls`: `FRONTEND_URL/share/...`, Discord unfurls
+  the OG tags of `ShareController`).
+- YouTube: `YoutubeAnnouncementConfig` (every `app.youtube.announcement-interval`, 2 min) →
+  `AnnounceYoutubeUploadsUseCase`: last `WINDOW` (10) uploads (`playlistItems`, uploads playlist id cached) + PENDING
+  rows → `videos.list` (snippet, contentDetails, liveStreamingDetails, status; only public). Each video is decided once
+  in `youtube.upload_announcement`: UPCOMING → PENDING; LIVE with duration (premiere) → PREMIERE; LIVE without duration
+  (YouTube livestream) → SKIPPED; NONE → VIDEO/SHORT if fresh (`ShortsDetector`, fallback <= 60 s). A pending premiere
+  that ended unseen is announced as a video if fresh. An empty table means first run: everything existing is SKIPPED
+  (upcoming stays PENDING). A video missing from `videos.list` (private) is not stored, so it is checked again.
+- Twitch: `ManageTwitchLiveUseCase` + `TwitchHelixClient` (app token via client credentials, renewed on 401). Connect
+  (`PUT /api/admin/twitch/{login}`) saves `twitch.subscription` (one row) with a new random secret BEFORE creating the
+  EventSub `stream.online` subscription (Twitch verifies the callback right away). `TwitchEventSubController`
+  (`POST /api/public/twitch/eventsub`, permitAll) checks HMAC-SHA256(id + timestamp + raw body) and rejects messages
+  older than 10 min; verification returns the challenge as text/plain; notifications are answered 204 and announced by
+  `TwitchStreamOnlineDispatcher` (waits `app.twitch.announce-delay`, retries Discord failures 3 times).
+  `claimStream` (atomic update on `last_stream_id`) dedupes repeated notifications; `releaseStream` undoes it when
+  Discord fails. `TwitchLiveConfig` reconciles hourly and at startup (recreates a missing or revoked subscription).
+  The subscription secret, like the webhook token, never appears in API responses, logs, exception messages or
+  backups.
+- Channels are connected from the panel (`AdminDiscordController`, `ManageDiscordChannelUseCase`):
+  `GET /connect?purpose=` stores a random `state` (suffixed with `.PURPOSE`) in an HttpOnly cookie (`ca_discord_state`,
+  path = callback) and redirects to Discord OAuth2 with scope `webhook.incoming` (Discord asks for server and channel;
+  no bot). `GET /callback` (under `/api/admin/**`, reached through the front proxy because `PUBLIC_URL` is the front)
+  checks the state, takes the purpose from the cookie, exchanges the code with `DISCORD_CLIENT_ID`/
+  `DISCORD_CLIENT_SECRET` and stores the webhook. It always redirects to
+  `FRONTEND_URL/admin/discord?connected=<PURPOSE>|error=<fixed code>`. Other endpoints: `POST /test/{kind}`,
+  `DELETE /{purpose}`, `GET /messages`, `PUT /messages/{kind}`, `DELETE /messages/{kind}/text` (back to the default
+  text, keeps the mention). `DiscordChannel` validates id/token before they go into a URL.
 
 ## Phase 6 (polish)
 

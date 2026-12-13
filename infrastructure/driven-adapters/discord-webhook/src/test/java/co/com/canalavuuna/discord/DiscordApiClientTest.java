@@ -1,8 +1,10 @@
 package co.com.canalavuuna.discord;
 
 import co.com.canalavuuna.model.discord.DiscordChannel;
+import co.com.canalavuuna.model.discord.DiscordMessage;
+import co.com.canalavuuna.model.discord.DiscordPurpose;
+import co.com.canalavuuna.model.discord.Mention;
 import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
-import co.com.canalavuuna.model.story.ChapterRelease;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +20,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,9 +30,10 @@ class DiscordApiClientTest {
     private static final String SECRET = "app-s3cr3t";
     private static final String TOKEN = "webhook-s3cr3t";
     private static final Instant NOW = Instant.parse("2026-12-12T15:00:00Z");
-    private static final ChapterRelease RELEASE = new ChapterRelease(UUID.randomUUID(), "El Legado de la Luz", "saga",
-            "Libro uno", "libro-1", "El *despertar* @everyone", "el-despertar", NOW);
-    private static final DiscordChannel CHANNEL = DiscordChannel.connected("111", TOKEN, "222", "333", "Avuuna", NOW);
+    private static final DiscordMessage MESSAGE = new DiscordMessage("📖 Nuevo capítulo\n@everyone", Mention.NONE,
+            null);
+    private static final DiscordChannel CHANNEL = DiscordChannel.connected(DiscordPurpose.YOUTUBE, "111", TOKEN, "222",
+            "333", "Avuuna", NOW);
 
     private HttpServer server;
     private final List<String> requests = new ArrayList<>();
@@ -67,7 +69,7 @@ class DiscordApiClientTest {
     private DiscordApiClient client() {
         String base = "http://127.0.0.1:" + server.getAddress().getPort();
         return new DiscordApiClient(new DiscordProperties("123456", SECRET, Duration.ofSeconds(5)),
-                "https://avuuna.test/", "https://avuuna.test", base, base + "/api/v10");
+                "https://avuuna.test/", base, base + "/api/v10");
     }
 
     @Test
@@ -82,7 +84,7 @@ class DiscordApiClientTest {
         response = "{\"access_token\":\"x\",\"webhook\":{\"id\":\"111\",\"token\":\"" + TOKEN + "\","
                 + "\"guild_id\":\"222\",\"channel_id\":\"333\",\"name\":\"Avuuna\"}}";
 
-        DiscordChannel channel = client().connect("the-code", NOW);
+        DiscordChannel channel = client().connect("the-code", DiscordPurpose.YOUTUBE, NOW);
 
         assertThat(requests).containsExactly("POST /api/v10/oauth2/token application/x-www-form-urlencoded");
         assertThat(bodies.getFirst()).isEqualTo("grant_type=authorization_code&code=the-code"
@@ -96,46 +98,52 @@ class DiscordApiClientTest {
     void rejectedCodeOrMissingWebhookFailsWithoutSecrets() {
         status = 400;
         response = "{\"error\":\"invalid_grant\"}";
-        assertThatThrownBy(() -> client().connect("bad", NOW))
+        assertThatThrownBy(() -> client().connect("bad", DiscordPurpose.YOUTUBE, NOW))
                 .isInstanceOf(DiscordRequestFailedException.class)
                 .satisfies(e -> assertThat(((DiscordRequestFailedException) e).getDetail())
                         .contains("HTTP 400").contains("invalid_grant").doesNotContain(SECRET));
 
         status = 200;
         response = "{\"access_token\":\"x\"}";
-        assertThatThrownBy(() -> client().connect("code", NOW)).isInstanceOf(DiscordRequestFailedException.class);
+        assertThatThrownBy(() -> client().connect("code", DiscordPurpose.YOUTUBE, NOW)).isInstanceOf(DiscordRequestFailedException.class);
     }
 
     @Test
-    void announcesWithTheShareLinkAndBlocksMentionsFromTitles() {
-        client().announce(CHANNEL, RELEASE);
+    void sendsTheTextAsIsAndBlocksMentionsWrittenInIt() {
+        client().send(CHANNEL, MESSAGE, true);
 
         assertThat(requests).containsExactly("POST /api/v10/webhooks/111/" + TOKEN + "?wait=true application/json");
         JsonNode body = json.readTree(bodies.getFirst());
-        assertThat(body.path("content").asString())
-                .startsWith("📖 Nuevo capítulo de **El Legado de la Luz** · Libro uno\n")
-                .contains("## El \\*despertar\\* @everyone\n")
-                .endsWith("https://avuuna.test/share/saga/libro-1/el-despertar");
+        assertThat(body.path("content").asString()).isEqualTo("📖 Nuevo capítulo\n@everyone");
         assertThat(body.path("allowed_mentions").path("parse").size()).isZero();
         assertThat(body.path("allowed_mentions").has("roles")).isFalse();
     }
 
     @Test
-    void mentionsOnlyTheConfiguredRole() {
-        client().announce(CHANNEL.withRole("987654321"), RELEASE);
+    void notifiesOnlyTheChosenMention() {
+        client().send(CHANNEL, new DiscordMessage("<@&987654321> x", Mention.ROLE, "987654321"), true);
+        client().send(CHANNEL, new DiscordMessage("@everyone x", Mention.EVERYONE, null), true);
+        client().send(CHANNEL, new DiscordMessage("@here x", Mention.HERE, null), true);
 
-        JsonNode body = json.readTree(bodies.getFirst());
-        assertThat(body.path("content").asString()).startsWith("<@&987654321> ");
-        assertThat(body.path("allowed_mentions").path("roles").get(0).asString()).isEqualTo("987654321");
+        JsonNode role = json.readTree(bodies.get(0)).path("allowed_mentions");
+        assertThat(role.path("parse").size()).isZero();
+        assertThat(role.path("roles").get(0).asString()).isEqualTo("987654321");
+        assertThat(json.readTree(bodies.get(1)).path("allowed_mentions").path("parse").get(0).asString())
+                .isEqualTo("everyone");
+        assertThat(json.readTree(bodies.get(2)).path("allowed_mentions").path("parse").get(0).asString())
+                .isEqualTo("everyone");
     }
 
     @Test
-    void testMessageMentionsNobody() {
-        client().sendTest(CHANNEL.withRole("987654321"));
+    void testMessagesShowTheMentionButNotifyNobody() {
+        client().send(CHANNEL, new DiscordMessage("<@&987654321> x", Mention.ROLE, "987654321"), false);
+        client().send(CHANNEL, new DiscordMessage("@everyone x", Mention.EVERYONE, null), false);
 
-        JsonNode body = json.readTree(bodies.getFirst());
-        assertThat(body.path("content").asString()).contains("Avuuna & Náiluj").doesNotContain("<@&");
-        assertThat(body.path("allowed_mentions").has("roles")).isFalse();
+        for (String sent : bodies) {
+            JsonNode mentions = json.readTree(sent).path("allowed_mentions");
+            assertThat(mentions.path("parse").size()).isZero();
+            assertThat(mentions.has("roles")).isFalse();
+        }
     }
 
     @Test
@@ -143,7 +151,7 @@ class DiscordApiClientTest {
         status = 404;
         response = "{\"message\":\"Unknown Webhook\",\"code\":10015}";
 
-        assertThatThrownBy(() -> client().announce(CHANNEL, RELEASE))
+        assertThatThrownBy(() -> client().send(CHANNEL, MESSAGE, true))
                 .isInstanceOf(DiscordRequestFailedException.class)
                 .hasMessageNotContaining(TOKEN)
                 .satisfies(e -> assertThat(((DiscordRequestFailedException) e).getDetail())
@@ -155,7 +163,7 @@ class DiscordApiClientTest {
         DiscordApiClient client = client();
         server.stop(0);
 
-        assertThatThrownBy(() -> client.announce(CHANNEL, RELEASE))
+        assertThatThrownBy(() -> client.send(CHANNEL, MESSAGE, true))
                 .isInstanceOf(DiscordRequestFailedException.class)
                 .hasMessageNotContaining(TOKEN)
                 .hasNoCause();
@@ -181,10 +189,5 @@ class DiscordApiClientTest {
         assertThat(new DiscordProperties("123", "", null).configured()).isFalse();
         assertThatThrownBy(() -> new DiscordProperties("abc", SECRET, null))
                 .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void escapesDiscordMarkdown() {
-        assertThat(DiscordApiClient.escape("a_b*c~d`e|f>g\nh")).isEqualTo("a\\_b\\*c\\~d\\`e\\|f\\>g h");
     }
 }

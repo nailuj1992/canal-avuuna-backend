@@ -2,26 +2,29 @@ package co.com.canalavuuna.persistence.discord;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import co.com.canalavuuna.model.discord.DiscordPurpose;
 
 import java.time.Instant;
 
 @Entity
-@Table(schema = "discord", name = "channel")
+@Table(schema = "discord", name = "webhook")
 @Getter
 @Setter
 @NoArgsConstructor
 public class DiscordChannelEntity {
 
-    /** Siempre 1: hay como mucho un canal. */
-    static final short SINGLETON = 1;
-
+    /** Hay como mucho un canal por tipo de anuncio. */
     @Id
-    private Short id;
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private DiscordPurpose purpose;
 
     @Column(name = "webhook_id", nullable = false, length = 20)
     private String webhookId;
@@ -38,9 +41,6 @@ public class DiscordChannelEntity {
     @Column(name = "webhook_name", length = 100)
     private String webhookName;
 
-    @Column(name = "role_id", length = 20)
-    private String roleId;
-
     @Column(name = "connected_at", nullable = false)
     private Instant connectedAt;
 
@@ -53,6 +53,6 @@ public class DiscordChannelEntity {
     /** Sin el token. */
     @Override
     public String toString() {
-        return "DiscordChannelEntity[webhookId=" + webhookId + ", channelId=" + channelId + "]";
+        return "DiscordChannelEntity[purpose=" + purpose + ", webhookId=" + webhookId + ", channelId=" + channelId + "]";
     }
 }

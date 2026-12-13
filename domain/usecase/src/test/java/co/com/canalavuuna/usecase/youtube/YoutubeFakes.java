@@ -5,6 +5,7 @@ import co.com.canalavuuna.model.youtube.ChannelSnapshot;
 import co.com.canalavuuna.model.youtube.Playlist;
 import co.com.canalavuuna.model.youtube.PlaylistSummary;
 import co.com.canalavuuna.model.youtube.SyncRun;
+import co.com.canalavuuna.model.youtube.UploadState;
 import co.com.canalavuuna.model.youtube.Video;
 import co.com.canalavuuna.model.youtube.VideoKind;
 import co.com.canalavuuna.model.youtube.gateways.ShortsDetector;
@@ -31,6 +32,18 @@ final class YoutubeFakes {
     static final class Source implements YoutubeChannelSource {
         boolean configured = true;
         Supplier<ChannelSnapshot> snapshot = () -> new ChannelSnapshot(List.of(), List.of());
+        /** Ultimos subidos, el mas nuevo primero. */
+        final List<String> uploads = new ArrayList<>();
+        /** Lo que responde la API por video (los que no estan: privados o borrados). */
+        final Map<String, UploadState> states = new HashMap<>();
+        final List<List<String>> fetched = new ArrayList<>();
+
+        /** Sube un video (queda el primero de la lista). */
+        void upload(UploadState state) {
+            uploads.removeIf(state.id()::equals);
+            uploads.addFirst(state.id());
+            states.put(state.id(), state);
+        }
 
         @Override
         public boolean isConfigured() {
@@ -45,6 +58,17 @@ final class YoutubeFakes {
         @Override
         public ChannelSnapshot fetchChannel() {
             return snapshot.get();
+        }
+
+        @Override
+        public List<String> latestUploadIds(int max) {
+            return List.copyOf(uploads.subList(0, Math.min(max, uploads.size())));
+        }
+
+        @Override
+        public List<UploadState> fetchUploadStates(List<String> videoIds) {
+            fetched.add(List.copyOf(videoIds));
+            return videoIds.stream().filter(states::containsKey).map(states::get).toList();
         }
     }
 

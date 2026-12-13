@@ -119,7 +119,8 @@ aceptan imágenes de ese bucket. Las imágenes que quites de un capítulo siguen
 | `YOUTUBE_SYNC_CRON` | opcional, por defecto `0 0 9 * * *` (09:00 UTC, 04:00 en Colombia) |
 | `SUPABASE_URL` | URL del proyecto de Supabase, para las imágenes de los relatos |
 | `SUPABASE_SERVICE_KEY` | clave secreta de Supabase (secreta; ver "Imágenes de los relatos") |
-| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | opcional: aplicación de Discord para conectar el canal de anuncios desde el panel (el secreto es secreto; ver "Anuncios en Discord") |
+| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | opcional: aplicación de Discord para conectar los canales de anuncios desde el panel (el secreto es secreto; ver "Anuncios en Discord") |
+| `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` | opcional: aplicación de Twitch para anunciar los directos (el secreto es secreto; ver "Directos de Twitch") |
 
 La imagen arranca con el perfil `prod`, que se niega a iniciar si falta alguna de estas condiciones (secreto corto,
 cookie sin `Secure`, lista de permitidos vacía, URLs sin https o credenciales de GitHub vacías).
@@ -145,9 +146,20 @@ back) la cookie es del mismo sitio y basta `SameSite=Lax`. Recomendado antes de 
 
 ## Anuncios en Discord
 
-Cuando un capítulo sale (llega su hora programada o se publica "ahora"), el back lo anuncia en un canal de Discord con
-el enlace `/share/...`, que Discord despliega con el título, el extracto y la imagen del capítulo. El canal se elige
-desde el panel (`/admin/discord`); el back solo necesita una aplicación de Discord, una vez:
+El back anuncia en Discord, cada cosa en su canal (se conectan desde el panel, `/admin/discord`):
+
+| Canal | Qué anuncia |
+| --- | --- |
+| Capítulos | un capítulo cuando sale (llega su hora programada o se publica "ahora"), con el enlace `/share/...` que Discord despliega con título, extracto e imagen |
+| YouTube | videos y Shorts nuevos, y los estrenos (premieres) **cuando empiezan** |
+| Directos de Twitch | cuando empieza un directo en Twitch (al terminar no se anuncia nada) |
+
+Los textos se editan en el panel (pestaña **Mensajes**), con variables como `{titulo}` o `{enlace}` (obligatoria: es lo
+que Discord despliega con la vista previa). Ahí también se elige a quién menciona cada tipo de aviso: nadie, un rol,
+`@everyone` o `@here`. Una mención escrita a mano en el texto o en un título nunca notifica a nadie; solo la elegida.
+"Enviar prueba" publica el mensaje con datos de ejemplo y la mención visible, pero sin notificar.
+
+El back solo necesita una aplicación de Discord, una vez:
 
 1. [Discord Developer Portal](https://discord.com/developers/applications) → **New Application** (p. ej.
    "Avuuna & Náiluj"). Su nombre e icono son los que verá quien autorice la conexión. No hace falta bot.
@@ -155,23 +167,50 @@ desde el panel (`/admin/discord`); el back solo necesita una aplicación de Disc
    `<PUBLIC_URL>/api/admin/discord/callback` (producción: `https://<dominio-del-front>/api/admin/discord/callback`, que
    pasa por el proxy de Vercel; local: `http://localhost:8080/api/admin/discord/callback`).
 3. Pon `DISCORD_CLIENT_ID` y `DISCORD_CLIENT_SECRET` en `.env` / Railway. El secreto es **secreto**.
-4. En el panel, **Discord → Conectar con Discord**: Discord te pide el servidor y el canal (necesitas permiso de
-   gestionar webhooks ahí) y crea un webhook en ese canal. Desde el panel también puedes elegir un rol a mencionar,
-   enviar un mensaje de prueba, cambiar de canal o desconectar (borra el webhook).
+4. En el panel, **Discord → Conectar** en cada canal: Discord te pide el servidor y el canal (necesitas permiso de
+   gestionar webhooks ahí) y crea un webhook en ese canal. Desde el panel también puedes enviar un mensaje de prueba,
+   cambiar de canal o desconectar (borra el webhook).
 
-El webhook queda en `discord.channel` (V8). Su token permite escribir en el canal: nunca sale por la API, no entra en
-los respaldos ni en los logs.
+Los webhooks quedan en `discord.webhook` (uno por tipo) y los textos en `discord.message_template`. El token de un
+webhook permite escribir en el canal: nunca sale por la API, no entra en los respaldos ni en los logs.
 
 Cómo funciona:
 
-- Un job revisa cada minuto los capítulos con `publish_at <= now` aún no anunciados (`stories.chapter.announced_at`),
-  los anuncia en orden y los marca. Llegan como mucho ~1 minuto tarde.
-- Si Discord falla, el capítulo queda pendiente y se reintenta al minuto siguiente; el error se ve en el panel (p. ej.
-  si alguien borró el webhook en Discord: hay que reconectar). Como mucho 5 anuncios por minuto (límite del webhook).
+- **Capítulos**: un job revisa cada minuto los capítulos con `publish_at <= now` aún no anunciados
+  (`stories.chapter.announced_at`), los anuncia en orden y los marca. Llegan como mucho ~1 minuto tarde. Un capítulo se
+  anuncia una sola vez: despublicarlo y volver a publicarlo no lo anuncia de nuevo.
+- **YouTube**: un job mira cada 2 minutos los últimos 10 videos subidos (unas 2 unidades de cuota por pasada, ~1500 al
+  día de las 10 000 gratuitas). Cada video se anuncia una sola vez (`youtube.upload_announcement`). Un estreno
+  programado queda pendiente y se anuncia cuando YouTube lo marca "en directo"; si el back estaba apagado justo
+  entonces, se anuncia como video nuevo. Los Shorts se distinguen preguntándole a youtube.com (como el catálogo). Los
+  directos de YouTube no se anuncian. La primera vez solo registra lo que ya existe, sin anunciarlo.
+  `YOUTUBE_ANNOUNCEMENTS_ENABLED=false` apaga el job.
+- **Twitch**: Twitch avisa al back al instante (ver "Directos de Twitch").
+- Si Discord falla, el aviso queda pendiente y se reintenta en la siguiente pasada; el error se ve en el panel (p. ej.
+  si alguien borró el webhook en Discord: hay que reconectar). Como mucho 5 anuncios por pasada (límite del webhook).
 - Si el back estuvo apagado, al volver anuncia lo que salió mientras tanto, salvo lo que tenga más de 2 días: eso se
-  marca sin anunciar (pasa igual si conectas el canal cuando ya hay capítulos publicados).
-- Un capítulo se anuncia una sola vez: despublicarlo y volver a publicarlo no lo anuncia de nuevo.
-- Sin canal conectado no se anuncia nada. `DISCORD_ANNOUNCEMENTS_ENABLED=false` apaga el job.
+  descarta sin anunciar (pasa igual si conectas un canal cuando ya hay contenido publicado).
+- Sin canal conectado no se anuncia nada de ese tipo. `DISCORD_ANNOUNCEMENTS_ENABLED=false` apaga el job de capítulos.
+
+### Directos de Twitch
+
+Twitch avisa al back (EventSub, `stream.online`) en cuanto empieza un directo; el back espera unos segundos (para que
+Twitch ya tenga el título y la categoría) y lo anuncia. No hace falta que autorices nada con tu cuenta de streamer: el
+back usa un token de aplicación y solo lee datos públicos.
+
+1. En [dev.twitch.tv/console](https://dev.twitch.tv/console) (tu cuenta de Twitch necesita la verificación en dos
+   pasos activada) → **Register Your Application**: un nombre cualquiera, **OAuth Redirect URL** `http://localhost`
+   (no se usa), categoría *Website Integration*, tipo de cliente **Confidential**.
+2. En **Manage**: copia el **Client ID** y genera un **Client Secret** ("New Secret").
+3. Pon `TWITCH_CLIENT_ID` y `TWITCH_CLIENT_SECRET` en `.env` / Railway. El secreto es **secreto**.
+4. En el panel, **Discord → Directos de Twitch**: conecta el canal de Discord y escribe el nombre de tu canal de Twitch
+   (como en `twitch.tv/nombre`). El estado pasa de "Verificando" a "Activo" en unos segundos.
+
+Twitch envía los avisos a `<PUBLIC_URL>/api/public/twitch/eventsub` (en producción pasa por el proxy de Vercel, como
+el resto de `/api`); debe ser HTTPS, así que en local no llegan. Cada aviso va firmado con un secreto propio de la
+suscripción (`twitch.subscription`, nunca sale por la API ni entra en los respaldos); los que no traen la firma correcta
+se rechazan. Si Twitch da de baja la suscripción (p. ej. el back estuvo caído mucho tiempo), el back la vuelve a crear
+en la siguiente revisión (cada hora y al arrancar).
 
 ## Respaldos
 

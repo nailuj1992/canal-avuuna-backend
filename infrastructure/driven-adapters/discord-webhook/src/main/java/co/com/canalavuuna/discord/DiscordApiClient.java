@@ -1,15 +1,17 @@
 package co.com.canalavuuna.discord;
 
 import co.com.canalavuuna.model.discord.DiscordChannel;
+import co.com.canalavuuna.model.discord.DiscordMessage;
+import co.com.canalavuuna.model.discord.DiscordPurpose;
 import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
 import co.com.canalavuuna.model.discord.gateways.DiscordClient;
-import co.com.canalavuuna.model.story.ChapterRelease;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
@@ -28,23 +30,21 @@ import java.util.Base64;
  * <ul>
  *   <li>Conectar: OAuth2 con el scope {@code webhook.incoming}. Discord le pide al administrador servidor y canal, crea
  *       un webhook en ese canal y lo entrega al canjear el {@code code}. No hace falta bot.</li>
- *   <li>Anunciar: un mensaje al webhook con el enlace {@code /share/...} del front (el mismo del boton "Compartir"):
- *       Discord lo despliega con el titulo, el extracto y la imagen de las etiquetas Open Graph de
- *       {@code ShareController}.</li>
+ *   <li>Anunciar: un mensaje al webhook. El texto ya viene armado (plantilla del panel); aqui solo se decide a quien
+ *       puede notificar ({@code allowed_mentions}): unicamente a la mencion elegida en el panel, nunca a una que
+ *       aparezca en un titulo.</li>
  * </ul>
  * El token del webhook y el secreto de la aplicacion nunca aparecen en excepciones ni en logs.
  */
 @Component
 public class DiscordApiClient implements DiscordClient {
 
-    static final String SITE_NAME = "Avuuna & Náiluj";
     private static final String DISCORD_WEB = "https://discord.com";
     private static final String DISCORD_API = "https://discord.com/api/v10";
     private static final int MAX_ERROR_BODY = 200;
 
     private final DiscordProperties properties;
     private final String redirectUri;
-    private final String frontendBase;
     private final String webBase;
     private final String apiBase;
     private final HttpClient http;
@@ -52,17 +52,14 @@ public class DiscordApiClient implements DiscordClient {
 
     @Autowired
     public DiscordApiClient(DiscordProperties properties,
-                            @Value("${app.public-url:http://localhost:8080}") String publicUrl,
-                            @Value("${app.frontend-url:http://localhost:9000}") String frontendUrl) {
-        this(properties, publicUrl, frontendUrl, DISCORD_WEB, DISCORD_API);
+                            @Value("${app.public-url:http://localhost:8080}") String publicUrl) {
+        this(properties, publicUrl, DISCORD_WEB, DISCORD_API);
     }
 
     /** Para las pruebas: Discord simulado en un servidor local. */
-    DiscordApiClient(DiscordProperties properties, String publicUrl, String frontendUrl, String webBase,
-                     String apiBase) {
+    DiscordApiClient(DiscordProperties properties, String publicUrl, String webBase, String apiBase) {
         this.properties = properties;
         this.redirectUri = withoutSlash(publicUrl) + "/api/admin/discord/callback";
-        this.frontendBase = withoutSlash(frontendUrl);
         this.webBase = webBase;
         this.apiBase = apiBase;
         this.http = HttpClient.newBuilder().connectTimeout(properties.timeout()).build();
@@ -82,7 +79,7 @@ public class DiscordApiClient implements DiscordClient {
     }
 
     @Override
-    public DiscordChannel connect(String code, Instant now) {
+    public DiscordChannel connect(String code, DiscordPurpose purpose, Instant now) {
         String form = "grant_type=authorization_code&code=" + encode(code) + "&redirect_uri=" + encode(redirectUri);
         String basic = Base64.getEncoder().encodeToString((properties.clientId() + ":" + properties.clientSecret())
                 .getBytes(StandardCharsets.UTF_8));
@@ -96,7 +93,7 @@ public class DiscordApiClient implements DiscordClient {
         }
         try {
             JsonNode webhook = json.readTree(response.body()).path("webhook");
-            return DiscordChannel.connected(webhook.path("id").asString(null), webhook.path("token").asString(null),
+            return DiscordChannel.connected(purpose, webhook.path("id").asString(null), webhook.path("token").asString(null),
                     webhook.path("guild_id").asString(null), webhook.path("channel_id").asString(null),
                     webhook.path("name").asString(null), now);
         } catch (JacksonException | IllegalArgumentException e) {
@@ -105,17 +102,8 @@ public class DiscordApiClient implements DiscordClient {
     }
 
     @Override
-    public void announce(DiscordChannel channel, ChapterRelease release) {
-        execute(channel, announcement(release, channel.roleId()));
-    }
-
-    @Override
-    public void sendTest(DiscordChannel channel) {
-        ObjectNode body = json.createObjectNode();
-        body.put("content", "✅ Este canal quedó conectado a **" + SITE_NAME
-                + "**: aquí se anunciarán los capítulos nuevos.");
-        body.putObject("allowed_mentions").putArray("parse");
-        execute(channel, body.toString());
+    public void send(DiscordChannel channel, DiscordMessage message, boolean notify) {
+        execute(channel, body(message, notify));
     }
 
     @Override
@@ -127,22 +115,21 @@ public class DiscordApiClient implements DiscordClient {
         }
     }
 
-    String announcement(ChapterRelease release, String roleId) {
-        String url = frontendBase + "/share/" + release.storySlug() + "/" + release.bookSlug() + "/"
-                + release.chapterSlug();
-        String text = (roleId != null ? "<@&" + roleId + "> " : "")
-                + "📖 Nuevo capítulo de **" + escape(release.storyTitle()) + "** · "
-                + escape(release.bookTitle()) + "\n"
-                + "## " + escape(release.chapterTitle()) + "\n"
-                + url;
+    String body(DiscordMessage message, boolean notify) {
         ObjectNode body = json.createObjectNode();
-        body.put("content", text);
-        // Los titulos son texto libre: que un "@everyone" en un titulo no notifique a todo el servidor. Solo el rol
-        // configurado (si hay) puede mencionarse.
+        body.put("content", message.content());
+        // El texto puede traer menciones escritas a mano o en un titulo: ninguna notifica. Solo la elegida en el panel,
+        // y solo si notify (un mensaje de prueba no molesta a nadie).
         ObjectNode mentions = body.putObject("allowed_mentions");
-        mentions.putArray("parse");
-        if (roleId != null) {
-            mentions.putArray("roles").add(roleId);
+        ArrayNode parse = mentions.putArray("parse");
+        if (notify) {
+            switch (message.mention()) {
+                case EVERYONE, HERE -> parse.add("everyone");
+                case ROLE -> mentions.putArray("roles").add(message.roleId());
+                case NONE -> {
+                    // Nadie.
+                }
+            }
         }
         return body.toString();
     }
@@ -165,11 +152,6 @@ public class DiscordApiClient implements DiscordClient {
     /** El id y el token ya se validaron en {@link DiscordChannel}: no pueden cambiar la ruta. */
     private URI webhookUri(DiscordChannel channel, String query) {
         return URI.create(apiBase + "/webhooks/" + channel.webhookId() + "/" + channel.webhookToken() + query);
-    }
-
-    /** Escapa el markdown de Discord para que un titulo con "*" o "_" se vea tal cual. */
-    static String escape(String text) {
-        return text.replaceAll("([\\\\*_~`|>\\[\\]()#-])", "\\\\$1").replace("\n", " ");
     }
 
     private HttpResponse<String> send(HttpRequest request, String operation) {
