@@ -2,6 +2,8 @@ package co.com.canalavuuna.youtube;
 
 import co.com.canalavuuna.model.exception.TechnicalException;
 import co.com.canalavuuna.model.youtube.ChannelSnapshot;
+import co.com.canalavuuna.model.youtube.LiveStatus;
+import co.com.canalavuuna.model.youtube.UploadState;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +14,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -110,6 +113,46 @@ class YoutubeApiChannelSourceTest {
         assertThat(snapshot.playlists().getFirst().videoIds()).containsExactly("bbbbbbbbbbb", "aaaaaaaaaaa");
         assertThat(snapshot.playlists().get(1).videoIds()).isEmpty();   // 404: playlist borrada
         assertThat(requests).allMatch(r -> r.contains("key=" + KEY));
+    }
+
+    @Test
+    void latestUploadsCostOneRequestAfterTheFirstAndReadLiveStatus() {
+        responses.put("/youtube/v3/channels",
+                "{\"items\":[{\"contentDetails\":{\"relatedPlaylists\":{\"uploads\":\"UUuploads\"}}}]}");
+        responses.put("/youtube/v3/playlistItems|UUuploads|",
+                "{\"items\":[{\"contentDetails\":{\"videoId\":\"ppppppppppp\"}},"
+                        + "{\"contentDetails\":{\"videoId\":\"aaaaaaaaaaa\"}},"
+                        + "{\"contentDetails\":{\"videoId\":\"aaaaaaaaaaa\"}}],\"nextPageToken\":\"p2\"}");
+        responses.put("/youtube/v3/videos", """
+                {"items":[
+                 {"id":"ppppppppppp","status":{"privacyStatus":"public"},
+                  "snippet":{"title":"Estreno","publishedAt":"2026-12-01T00:00:00Z","liveBroadcastContent":"upcoming"},
+                  "contentDetails":{"duration":"PT12M"},
+                  "liveStreamingDetails":{"scheduledStartTime":"2026-12-20T20:00:00Z"}},
+                 {"id":"aaaaaaaaaaa","status":{"privacyStatus":"public"},
+                  "snippet":{"title":"Video","publishedAt":"2026-12-02T00:00:00Z","liveBroadcastContent":"none"},
+                  "contentDetails":{"duration":"PT45S"}},
+                 {"id":"xxxxxxxxxxx","status":{"privacyStatus":"private"},
+                  "snippet":{"title":"Privado","publishedAt":"2026-12-02T00:00:00Z","liveBroadcastContent":"none"},
+                  "contentDetails":{"duration":"PT45S"}}]}""");
+        YoutubeApiChannelSource source = source();
+
+        assertThat(source.latestUploadIds(10)).containsExactly("ppppppppppp", "aaaaaaaaaaa");
+        assertThat(source.latestUploadIds(10)).hasSize(2);
+        assertThat(requests).filteredOn(r -> r.startsWith("/youtube/v3/channels")).hasSize(1);
+        assertThat(requests).filteredOn(r -> r.startsWith("/youtube/v3/playlistItems"))
+                .allMatch(r -> r.contains("maxResults=10") && !r.contains("pageToken"));
+
+        var states = source.fetchUploadStates(List.of("ppppppppppp", "aaaaaaaaaaa", "xxxxxxxxxxx"));
+
+        assertThat(states).hasSize(2);
+        assertThat(states.getFirst()).isEqualTo(new UploadState("ppppppppppp", "Estreno",
+                Instant.parse("2026-12-01T00:00:00Z"), 720, LiveStatus.UPCOMING,
+                Instant.parse("2026-12-20T20:00:00Z")));
+        assertThat(states.get(1).live()).isEqualTo(LiveStatus.NONE);
+        assertThat(states.get(1).scheduledStart()).isNull();
+        assertThat(requests).filteredOn(r -> r.startsWith("/youtube/v3/videos"))
+                .allMatch(r -> r.contains("liveStreamingDetails") && r.contains("status"));
     }
 
     @Test

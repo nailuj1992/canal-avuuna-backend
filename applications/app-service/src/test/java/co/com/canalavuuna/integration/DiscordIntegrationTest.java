@@ -3,8 +3,9 @@ package co.com.canalavuuna.integration;
 import co.com.canalavuuna.MainApplication;
 import co.com.canalavuuna.model.admin.GithubProfile;
 import co.com.canalavuuna.model.discord.DiscordChannel;
+import co.com.canalavuuna.model.discord.DiscordMessage;
+import co.com.canalavuuna.model.discord.DiscordPurpose;
 import co.com.canalavuuna.model.discord.gateways.DiscordClient;
-import co.com.canalavuuna.model.story.ChapterRelease;
 import co.com.canalavuuna.usecase.admin.AuthenticateAdminUseCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,7 +35,7 @@ import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Conectar el canal de Discord desde el panel, de punta a punta (Discord simulado). Necesita Docker. */
+/** Conectar los canales de Discord y editar los mensajes desde el panel, de punta a punta (Discord simulado). Necesita Docker. */
 @EnabledIf(value = "dockerAvailable", disabledReason = "Docker is not available")
 @SpringBootTest(classes = {MainApplication.class, DiscordIntegrationTest.FakeDiscord.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -72,7 +73,7 @@ class DiscordIntegrationTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
     }
 
-    /** Discord simulado: el "code" se canjea siempre por el mismo webhook. */
+    /** Discord simulado: el "code" se canjea por un webhook distinto por tipo de canal. */
     @TestConfiguration
     static class FakeDiscord {
         static final List<String> calls = new ArrayList<>();
@@ -92,19 +93,15 @@ class DiscordIntegrationTest {
                 }
 
                 @Override
-                public DiscordChannel connect(String code, Instant now) {
-                    calls.add("connect " + code);
-                    return DiscordChannel.connected("111", TOKEN, "222", "333", "Avuuna", now);
+                public DiscordChannel connect(String code, DiscordPurpose purpose, Instant now) {
+                    calls.add("connect " + code + " " + purpose);
+                    String id = String.valueOf(111 + purpose.ordinal());
+                    return DiscordChannel.connected(purpose, id, TOKEN, "222", "333", "Avuuna", now);
                 }
 
                 @Override
-                public void announce(DiscordChannel channel, ChapterRelease release) {
-                    calls.add("announce");
-                }
-
-                @Override
-                public void sendTest(DiscordChannel channel) {
-                    calls.add("test " + channel.roleId());
+                public void send(DiscordChannel channel, DiscordMessage message, boolean notify) {
+                    calls.add("send " + channel.purpose() + " notify=" + notify + " " + message.content());
                 }
 
                 @Override
@@ -129,7 +126,8 @@ class DiscordIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        jdbc.update("delete from discord.channel");
+        jdbc.update("delete from discord.webhook");
+        jdbc.update("delete from discord.message_template");
         FakeDiscord.calls.clear();
         session = "ca_session=" + authenticateAdmin.execute(new GithubProfile(1001, "avuuna", null, null))
                 .accessToken().token();
@@ -140,52 +138,81 @@ class DiscordIntegrationTest {
         assertThat(get("/api/admin/discord", null).statusCode()).isEqualTo(401);
         assertThat(get("/api/admin/discord/connect", null).statusCode()).isEqualTo(401);
         assertThat(get("/api/admin/discord", session).body()).contains("\"configured\":true")
-                .contains("\"connected\":false");
+                .contains("\"channels\":[]");
 
-        // 1. El panel navega a /connect: redirige a Discord con un state y lo guarda en una cookie.
-        HttpResponse<String> connect = get("/api/admin/discord/connect", session);
+        // 1. El panel navega a /connect?purpose=: redirige a Discord con un state y lo guarda en una cookie.
+        HttpResponse<String> connect = get("/api/admin/discord/connect?purpose=youtube", session);
         assertThat(connect.statusCode()).isEqualTo(302);
         String location = connect.headers().firstValue("Location").orElseThrow();
         assertThat(location).startsWith("https://discord.test/oauth2/authorize");
         Matcher matcher = STATE.matcher(location);
         assertThat(matcher.find()).isTrue();
         String state = matcher.group(1);
+        assertThat(state).endsWith(".YOUTUBE");
         String setCookie = connect.headers().firstValue("Set-Cookie").orElseThrow();
         assertThat(setCookie).startsWith("ca_discord_state=" + state).contains("HttpOnly")
                 .contains("Path=/api/admin/discord/callback").contains("SameSite=Lax");
         String stateCookie = "ca_discord_state=" + state;
+        assertThat(get("/api/admin/discord/connect?purpose=otro", session).statusCode()).isEqualTo(400);
 
         // 2. Un callback sin la cookie (otro navegador) o con otro state no conecta nada.
         assertThat(location(get("/api/admin/discord/callback?code=c&state=" + state, session)))
                 .isEqualTo("http://front.test/admin/discord?error=state");
-        assertThat(location(get("/api/admin/discord/callback?code=c&state=otro", session + "; " + stateCookie)))
-                .isEqualTo("http://front.test/admin/discord?error=state");
+        assertThat(location(get("/api/admin/discord/callback?code=c&state=otro.YOUTUBE",
+                session + "; " + stateCookie))).isEqualTo("http://front.test/admin/discord?error=state");
         // El administrador cancelo en Discord.
         assertThat(location(get("/api/admin/discord/callback?error=access_denied&state=" + state,
                 session + "; " + stateCookie))).isEqualTo("http://front.test/admin/discord?error=cancelled");
         assertThat(FakeDiscord.calls).isEmpty();
 
-        // 3. Vuelve de Discord con el code: queda conectado y la cookie del state se borra.
+        // 3. Vuelve de Discord con el code: queda conectado el canal de YouTube y la cookie del state se borra.
         HttpResponse<String> callback = get("/api/admin/discord/callback?code=the-code&state=" + state,
                 session + "; " + stateCookie);
-        assertThat(location(callback)).isEqualTo("http://front.test/admin/discord?connected=1");
+        assertThat(location(callback)).isEqualTo("http://front.test/admin/discord?connected=YOUTUBE");
         assertThat(callback.headers().firstValue("Set-Cookie").orElseThrow()).contains("Max-Age=0");
-        assertThat(FakeDiscord.calls).containsExactly("connect the-code");
+        assertThat(FakeDiscord.calls).containsExactly("connect the-code YOUTUBE");
 
         String status = get("/api/admin/discord", session).body();
-        assertThat(status).contains("\"connected\":true").contains("\"channelId\":\"333\"")
+        assertThat(status).contains("\"purpose\":\"YOUTUBE\"").contains("\"channelId\":\"333\"")
                 .contains("\"channelUrl\":\"https://discord.com/channels/222/333\"").doesNotContain(TOKEN);
 
-        // 4. Rol, mensaje de prueba y desconectar (escrituras: Origin del front).
-        assertThat(write("PUT", "/api/admin/discord/role", "{\"roleId\":\"lectores\"}").statusCode()).isEqualTo(400);
-        HttpResponse<String> role = write("PUT", "/api/admin/discord/role", "{\"roleId\":\"987\"}");
-        assertThat(role.statusCode()).isEqualTo(200);
-        assertThat(role.body()).contains("\"roleId\":\"987\"").doesNotContain(TOKEN);
-        assertThat(write("POST", "/api/admin/discord/test", null).statusCode()).isEqualTo(200);
-        assertThat(write("DELETE", "/api/admin/discord", null).body()).contains("\"connected\":false");
-        assertThat(FakeDiscord.calls).containsExactly("connect the-code", "test 987", "delete 111");
-        assertThat(write("POST", "/api/admin/discord/test", null).statusCode()).isEqualTo(409);
-        assertThat(jdbc.queryForObject("select count(*) from discord.channel", Integer.class)).isZero();
+        // 4. Mensaje de prueba por tipo y desconectar (escrituras: Origin del front).
+        assertThat(write("POST", "/api/admin/discord/test/short", null).statusCode()).isEqualTo(200);
+        assertThat(write("POST", "/api/admin/discord/test/chapter", null).statusCode()).isEqualTo(409);
+        assertThat(write("POST", "/api/admin/discord/test/nada", null).statusCode()).isEqualTo(400);
+        assertThat(write("DELETE", "/api/admin/discord/youtube", null).body()).contains("\"channels\":[]");
+        assertThat(FakeDiscord.calls).containsExactly("connect the-code YOUTUBE",
+                "send YOUTUBE notify=false 📱 Nuevo Short: **Short de ejemplo**\nhttps://www.youtube.com/@avuuna/shorts",
+                "delete 112");
+        assertThat(jdbc.queryForObject("select count(*) from discord.webhook", Integer.class)).isZero();
+    }
+
+    @Test
+    void adminEditsMessagesAndChoosesWhoIsMentioned() throws Exception {
+        String list = get("/api/admin/discord/messages", session).body();
+        assertThat(list).contains("\"kind\":\"CHAPTER\"").contains("\"kind\":\"PREMIERE\"")
+                .contains("\"kind\":\"LIVE\"").contains("\"usesDefaultText\":true")
+                .contains("\"variables\":[\"canal\",\"titulo\",\"juego\",\"enlace\"]");
+
+        HttpResponse<String> invalid = write("PUT", "/api/admin/discord/messages/video",
+                "{\"text\":\"Nuevo video\",\"mention\":\"NONE\"}");
+        assertThat(invalid.statusCode()).isEqualTo(400);
+        assertThat(invalid.body()).contains("DSC-0401").contains("{enlace}");
+        assertThat(write("PUT", "/api/admin/discord/messages/video",
+                "{\"text\":\"{enlace}\",\"mention\":\"ROLE\",\"roleId\":\"x\"}").statusCode()).isEqualTo(400);
+
+        HttpResponse<String> saved = write("PUT", "/api/admin/discord/messages/premiere",
+                "{\"text\":\"¡Estreno! {titulo}\\n{enlace}\",\"mention\":\"EVERYONE\"}");
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertThat(saved.body()).contains("\"mention\":\"EVERYONE\"").contains("\"usesDefaultText\":false");
+        assertThat(jdbc.queryForObject("select text from discord.message_template where kind = 'PREMIERE'",
+                String.class)).isEqualTo("¡Estreno! {titulo}\n{enlace}");
+
+        HttpResponse<String> reset = write("DELETE", "/api/admin/discord/messages/premiere/text", null);
+        assertThat(reset.body()).contains("\"usesDefaultText\":true").contains("\"mention\":\"EVERYONE\"");
+        // El texto por defecto no se copia: si cambia en una version nueva, llega solo.
+        assertThat(jdbc.queryForObject("select text from discord.message_template where kind = 'PREMIERE'",
+                String.class)).isNull();
     }
 
     private static String location(HttpResponse<String> response) {

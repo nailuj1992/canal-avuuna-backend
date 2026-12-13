@@ -88,13 +88,25 @@ public enum MessagesEnum {
 
     // Discord: canal donde se anuncian los capitulos
     DISCORD_STATUS_FETCHED(200, "Discord status retrieved", "DSC-0001"),
-    DISCORD_UPDATED(200, "Discord settings saved", "DSC-0002"),
     DISCORD_DISCONNECTED(200, "Discord channel disconnected", "DSC-0003"),
     DISCORD_TEST_SENT(200, "Test message sent", "DSC-0004"),
+    DISCORD_TEMPLATES_FETCHED(200, "Discord messages retrieved", "DSC-0005"),
+    DISCORD_TEMPLATE_SAVED(200, "Discord message saved", "DSC-0006"),
+    DISCORD_TEMPLATE_RESET(200, "Discord message restored to its default text", "DSC-0007"),
     DISCORD_INVALID_ROLE(400, "The role must be the numeric id of a Discord role", "DSC-0400"),
+    DISCORD_INVALID_TEMPLATE(400, "The message must include {enlace}, use only its own variables and have at most 1800 characters", "DSC-0401"),
     DISCORD_NOT_CONNECTED(409, "No Discord channel is connected", "DSC-0409"),
     DISCORD_REQUEST_FAILED(502, "Discord did not accept the request; try again", "DSC-0502"),
-    DISCORD_NOT_CONFIGURED(503, "Discord is not configured: set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET", "DSC-0503");
+    DISCORD_NOT_CONFIGURED(503, "Discord is not configured: set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET", "DSC-0503"),
+
+    // Twitch: avisos de directo
+    TWITCH_STATUS_FETCHED(200, "Twitch status retrieved", "TWT-0001"),
+    TWITCH_CONNECTED(200, "Twitch channel connected", "TWT-0002"),
+    TWITCH_DISCONNECTED(200, "Twitch channel disconnected", "TWT-0003"),
+    TWITCH_INVALID_LOGIN(400, "Write the Twitch channel name as it appears in its URL (twitch.tv/name)", "TWT-0400"),
+    TWITCH_USER_NOT_FOUND(404, "There is no Twitch channel with that name", "TWT-0404"),
+    TWITCH_REQUEST_FAILED(502, "Twitch did not accept the request; try again", "TWT-0502"),
+    TWITCH_NOT_CONFIGURED(503, "Twitch is not configured: set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET", "TWT-0503");
 
     private final int code;
     private final String message;

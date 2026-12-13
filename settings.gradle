@@ -22,6 +22,7 @@ include ':security-jwt'
 include ':youtube-api'
 include ':supabase-storage'
 include ':discord-webhook'
+include ':twitch-api'
 
 project(':app-service').projectDir = file('./applications/app-service')
 project(':model').projectDir = file('./domain/model')
@@ -32,3 +33,4 @@ project(':security-jwt').projectDir = file('./infrastructure/driven-adapters/sec
 project(':youtube-api').projectDir = file('./infrastructure/driven-adapters/youtube-api')
 project(':supabase-storage').projectDir = file('./infrastructure/driven-adapters/supabase-storage')
 project(':discord-webhook').projectDir = file('./infrastructure/driven-adapters/discord-webhook')
+project(':twitch-api').projectDir = file('./infrastructure/driven-adapters/twitch-api')

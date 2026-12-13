@@ -1,7 +1,8 @@
 package co.com.canalavuuna.model.discord.gateways;
 
 import co.com.canalavuuna.model.discord.DiscordChannel;
-import co.com.canalavuuna.model.story.ChapterRelease;
+import co.com.canalavuuna.model.discord.DiscordMessage;
+import co.com.canalavuuna.model.discord.DiscordPurpose;
 
 import java.time.Instant;
 
@@ -18,11 +19,13 @@ public interface DiscordClient {
     String authorizationUrl(String state);
 
     /** Canjea el {@code code} del callback por el webhook que Discord creo en el canal elegido. */
-    DiscordChannel connect(String code, Instant now);
+    DiscordChannel connect(String code, DiscordPurpose purpose, Instant now);
 
-    void announce(DiscordChannel channel, ChapterRelease release);
-
-    void sendTest(DiscordChannel channel);
+    /**
+     * Publica el mensaje en el canal. Con {@code notify} false (mensajes de prueba) la mencion se ve pero no notifica
+     * a nadie.
+     */
+    void send(DiscordChannel channel, DiscordMessage message, boolean notify);
 
     /** Borra el webhook en Discord (al desconectar). Si ya no existe, no falla. */
     void deleteWebhook(DiscordChannel channel);
