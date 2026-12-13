@@ -157,7 +157,7 @@ El back anuncia en Discord, cada cosa en su canal (se conectan desde el panel, `
 Los textos se editan en el panel (pestaña **Mensajes**), con variables como `{titulo}` o `{enlace}` (obligatoria: es lo
 que Discord despliega con la vista previa). Ahí también se elige a quién menciona cada tipo de aviso: nadie, un rol,
 `@everyone` o `@here`. Una mención escrita a mano en el texto o en un título nunca notifica a nadie; solo la elegida.
-"Enviar prueba" publica el mensaje con datos de ejemplo y la mención visible, pero sin notificar.
+"Enviar prueba" publica el mensaje con el contenido más reciente (último capítulo publicado, último video o Short del catálogo, canal de Twitch conectado) o, si aún no hay, con datos de ejemplo; la mención se ve pero no notifica.
 
 El back solo necesita una aplicación de Discord, una vez:
 
