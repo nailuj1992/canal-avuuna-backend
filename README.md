@@ -1,10 +1,12 @@
 # Canal Avuuna — backend
 
 API del sitio del canal: enlaces oficiales, catálogo del canal principal de YouTube y relatos de Avuuna. Java 25 +
-Spring Boot 4 con el scaffold Clean Architecture de Bancolombia (misma arquitectura que DocFlow). Las reglas para
+Spring Boot 4 con el scaffold Clean Architecture de Bancolombia. Las reglas para
 contribuir están en [AGENTS.md](AGENTS.md).
 
-Estado: **fase 1** — esqueleto, esquema `identity`, login del administrador con GitHub, despliegue en Railway.
+Estado: **en producción** (Railway). Incluye login del administrador con GitHub, enlaces oficiales, catálogo de
+YouTube (videos, Shorts y listas), relatos con editor y programación, respaldos semanales y avisos en Discord
+(capítulos, videos, Shorts, estrenos y directos de Twitch).
 
 ## Requisitos
 
@@ -13,7 +15,7 @@ Estado: **fase 1** — esqueleto, esquema `identity`, login del administrador co
 
 ## Base de datos
 
-Se usa un **proyecto propio de Supabase** (PostgreSQL), distinto del de DocFlow. Un esquema por módulo
+Se usa un **proyecto propio de Supabase** (PostgreSQL). Un esquema por módulo
 (`identity`, `links`, `youtube`, `stories`); el historial de Flyway vive en `identity`. **No actives nunca
 `baseline-on-migrate`.**
 

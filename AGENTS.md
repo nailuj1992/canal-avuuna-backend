@@ -7,7 +7,7 @@ Spec for agents/LLMs working on this repo. Read before proposing changes.
 Canal Avuuna backend: API for the channel's personal site — official links, the main YouTube channel catalog and the
 stories of Avuuna (books and chapters). Public pages only read; a single administrator (allow-listed GitHub accounts)
 edits links and stories. Built on the **Bancolombia Clean Architecture scaffold** (`co.com.bancolombia.cleanArchitecture`
-plugin), same architecture and conventions as the DocFlow backend.
+plugin).
 
 The frontend lives in a **separate repository** (`canal-avuuna-frontend`, Vue 3 + Quasar). A change to the API contract
 needs a matching branch there.
@@ -70,7 +70,7 @@ The plugin's `validateStructure` task runs before every compile and **generates*
 
 ## Database
 
-One PostgreSQL database in **its own Supabase project** (not DocFlow's). It is the same database for local runs and
+One PostgreSQL database in **its own Supabase project**. It is the same database for local runs and
 production, so a migration that runs locally is already applied to the real data: keep migrations additive and never
 enable `baseline-on-migrate` or Flyway `clean`.
 
