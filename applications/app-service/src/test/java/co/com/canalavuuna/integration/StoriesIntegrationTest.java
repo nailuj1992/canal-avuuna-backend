@@ -2,6 +2,8 @@ package co.com.canalavuuna.integration;
 
 import co.com.canalavuuna.MainApplication;
 import co.com.canalavuuna.model.admin.GithubProfile;
+import co.com.canalavuuna.model.story.ChapterSummary;
+import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.usecase.admin.AuthenticateAdminUseCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +22,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -32,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "auth.jwt.secret=integration-test-secret-0123456789abcdef",
                 "app.admin.allowed-github-ids=1001",
                 "app.frontend-url=http://front.test",
+                "app.discord.announcements-enabled=false",
                 "app.cors.allowed-origins=http://front.test",
                 "spring.security.oauth2.client.registration.github.client-id=test-client-id",
                 "spring.security.oauth2.client.registration.github.client-secret=test-client-secret"
@@ -68,6 +74,9 @@ class StoriesIntegrationTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    ChapterRepository chapterRepository;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private String cookie;
@@ -138,6 +147,37 @@ class StoriesIntegrationTest {
         write("DELETE", "/api/admin/chapters/" + chapter, null, 200);
         write("DELETE", "/api/admin/books/" + book, null, 200);
         write("DELETE", "/api/admin/stories/" + story, null, 200);
+    }
+
+    @Test
+    void publishedChaptersArePendingAnnouncementUntilMarked() throws Exception {
+        String story = idOf(write("POST", "/api/admin/stories", "{\"title\":\"Saga\",\"slug\":\"saga\"}", 201));
+        String book = idOf(write("POST", "/api/admin/stories/" + story + "/books",
+                "{\"kind\":\"BOOK\",\"title\":\"Uno\",\"slug\":\"uno\"}", 201));
+        String now = idOf(write("POST", "/api/admin/books/" + book + "/chapters",
+                "{\"title\":\"Ahora\",\"slug\":\"ahora\",\"content\":" + DOC + "}", 201));
+        String later = idOf(write("POST", "/api/admin/books/" + book + "/chapters",
+                "{\"title\":\"Luego\",\"slug\":\"luego\",\"content\":" + DOC + "}", 201));
+        write("POST", "/api/admin/books/" + book + "/chapters",
+                "{\"title\":\"Borrador\",\"slug\":\"borrador\",\"content\":" + DOC + "}", 201);
+        write("PUT", "/api/admin/chapters/" + now + "/publication", "{\"mode\":\"NOW\"}", 200);
+        String future = Instant.now().plus(Duration.ofDays(1)).toString();
+        write("PUT", "/api/admin/chapters/" + later + "/publication",
+                "{\"mode\":\"SCHEDULE\",\"publishAt\":\"" + future + "\"}", 200);
+
+        assertThat(chapterRepository.findUnannounced(Instant.now(), 5)).extracting(ChapterSummary::slug)
+                .containsExactly("ahora");
+        assertThat(chapterRepository.findUnannounced(Instant.now().plus(Duration.ofDays(2)), 5))
+                .extracting(ChapterSummary::slug).containsExactly("ahora", "luego");
+
+        chapterRepository.markAnnounced(UUID.fromString(now), Instant.now());
+        // Editar el capitulo despues (save) conserva la marca.
+        write("PUT", "/api/admin/chapters/" + now,
+                "{\"title\":\"Ahora 2\",\"slug\":\"ahora\",\"content\":" + DOC + ",\"version\":1}", 200);
+
+        assertThat(chapterRepository.findUnannounced(Instant.now(), 5)).isEmpty();
+        assertThat(jdbc.queryForObject("select announced_at is not null from stories.chapter where id = ?::uuid",
+                Boolean.class, now)).isTrue();
     }
 
     private HttpResponse<String> write(String method, String path, String json, int expectedStatus)

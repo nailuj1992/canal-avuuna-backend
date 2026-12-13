@@ -69,7 +69,7 @@ spring:
     enabled: true
     locations: classpath:db/migration
     # Un esquema por modulo (sin FK entre esquemas). Se añaden aqui a medida que llegan los modulos.
-    schemas: identity,links,youtube,stories
+    schemas: identity,links,youtube,stories,discord
     default-schema: identity
     create-schemas: true
     baseline-on-migrate: false
@@ -116,6 +116,15 @@ app:
     sync-enabled: ${YOUTUBE_SYNC_ENABLED:true}
     # Diaria, en UTC (09:00 UTC = 04:00 en Colombia). Formato cron de Spring: seg min hora dia mes dia-semana.
     sync-cron: ${YOUTUBE_SYNC_CRON:0 0 9 * * *}
+    timeout: 10s
+  discord:
+    # Aplicacion de Discord con la que el panel (/admin/discord) conecta el canal donde se anuncian los capitulos.
+    # Discord Developer Portal -> New Application -> OAuth2: "Client ID" y "Client Secret" (SECRETO: solo .env o
+    # Railway). Redirect a registrar alli: <PUBLIC_URL>/api/admin/discord/callback
+    client-id: ${DISCORD_CLIENT_ID:}
+    client-secret: ${DISCORD_CLIENT_SECRET:}
+    announcements-enabled: ${DISCORD_ANNOUNCEMENTS_ENABLED:true}
+    poll-interval: PT1M
     timeout: 10s
   admin:
     # Ids numericos de GitHub separados por comas (https://api.github.com/users/<login> -> "id").

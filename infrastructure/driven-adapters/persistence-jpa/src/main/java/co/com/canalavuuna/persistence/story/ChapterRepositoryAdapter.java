@@ -3,9 +3,11 @@ package co.com.canalavuuna.persistence.story;
 import co.com.canalavuuna.model.story.Chapter;
 import co.com.canalavuuna.model.story.ChapterSummary;
 import co.com.canalavuuna.model.story.gateways.ChapterRepository;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -86,6 +88,18 @@ public class ChapterRepositoryAdapter implements ChapterRepository {
     @Transactional
     public void deleteById(UUID id) {
         jpa.deleteById(id);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ChapterSummary> findUnannounced(Instant now, int limit) {
+        return jpa.findUnannounced(now, PageRequest.of(0, limit));
+    }
+
+    @Override
+    @Transactional
+    public void markAnnounced(UUID id, Instant announcedAt) {
+        jpa.markAnnounced(id, announcedAt);
     }
 
     static Chapter toDomain(ChapterEntity e) {

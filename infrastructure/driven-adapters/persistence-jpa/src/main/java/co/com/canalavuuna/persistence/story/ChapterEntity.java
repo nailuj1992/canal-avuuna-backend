@@ -42,6 +42,10 @@ public class ChapterEntity {
     @Column(name = "publish_at")
     private Instant publishAt;
 
+    /** Lo escribe solo el job de anuncios ({@code markAnnounced}): {@code save} conserva el valor que ya tenia. */
+    @Column(name = "announced_at")
+    private Instant announcedAt;
+
     @Column(name = "version", nullable = false)
     private int version;
 
