@@ -4,7 +4,9 @@ API del sitio del canal: enlaces oficiales, catálogo del canal principal de You
 Spring Boot 4 con el scaffold Clean Architecture de Bancolombia. Las reglas para
 contribuir están en [AGENTS.md](AGENTS.md).
 
-Estado: **fase 1** — esqueleto, esquema `identity`, login del administrador con GitHub, despliegue en Railway.
+Estado: **en producción** (Railway). Incluye login del administrador con GitHub, enlaces oficiales, catálogo de
+YouTube (videos, Shorts y listas), relatos con editor y programación, respaldos semanales y avisos en Discord
+(capítulos, videos, Shorts, estrenos y directos de Twitch).
 
 ## Requisitos
 
