@@ -3,15 +3,17 @@ package co.com.canalavuuna.usecase.twitch;
 import co.com.canalavuuna.model.discord.DiscordChannel;
 import co.com.canalavuuna.model.discord.DiscordPurpose;
 import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
+import co.com.canalavuuna.model.twitch.TwitchChannel;
 import co.com.canalavuuna.model.twitch.TwitchLive;
+import co.com.canalavuuna.model.twitch.TwitchLogins;
 import co.com.canalavuuna.model.twitch.TwitchStatus;
 import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchSubscription;
 import co.com.canalavuuna.model.twitch.TwitchUser;
-import co.com.canalavuuna.model.twitch.exceptions.InvalidTwitchLoginException;
 import co.com.canalavuuna.model.twitch.exceptions.TwitchNotConfiguredException;
 import co.com.canalavuuna.model.twitch.exceptions.TwitchRequestFailedException;
 import co.com.canalavuuna.model.twitch.exceptions.TwitchUserNotFoundException;
+import co.com.canalavuuna.model.twitch.gateways.TwitchChannelRepository;
 import co.com.canalavuuna.model.twitch.gateways.TwitchClient;
 import co.com.canalavuuna.model.twitch.gateways.TwitchSubscriptionRepository;
 import co.com.canalavuuna.usecase.discord.DeliverAnnouncementUseCase;
@@ -20,9 +22,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /**
  * Los directos de Twitch: el canal se elige en el panel y Twitch avisa al back (EventSub {@code stream.online}) cuando
@@ -30,21 +30,22 @@ import java.util.regex.Pattern;
  */
 public class ManageTwitchLiveUseCase {
 
-    /** Nombres de usuario de Twitch. */
-    private static final Pattern LOGIN = Pattern.compile("^[a-zA-Z0-9_]{3,25}$");
     private static final int SECRET_BYTES = 32;
 
     private final TwitchClient twitch;
     private final TwitchSubscriptionRepository subscriptions;
     private final DeliverAnnouncementUseCase delivery;
+    private final TwitchChannelRepository channels;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     public ManageTwitchLiveUseCase(TwitchClient twitch, TwitchSubscriptionRepository subscriptions,
-                                   DeliverAnnouncementUseCase delivery, Clock clock) {
+                                   DeliverAnnouncementUseCase delivery, TwitchChannelRepository channels,
+                                   Clock clock) {
         this.twitch = twitch;
         this.subscriptions = subscriptions;
         this.delivery = delivery;
+        this.channels = channels;
         this.clock = clock;
     }
 
@@ -70,18 +71,17 @@ public class ManageTwitchLiveUseCase {
 
     /**
      * Empieza a anunciar los directos de {@code login}. Reemplaza el canal que hubiera. Twitch verifica el callback en
-     * segundos; mientras tanto el estado es "pendiente".
+     * segundos; mientras tanto el estado es "pendiente". Si los clips aun no tienen canal, toman este.
      */
     public TwitchSubscription connect(String login) {
         requireConfigured();
-        String normalized = login == null ? "" : login.strip().toLowerCase(Locale.ROOT);
-        if (!LOGIN.matcher(normalized).matches()) {
-            throw new InvalidTwitchLoginException();
-        }
-        TwitchUser user = twitch.findUser(normalized).orElseThrow(TwitchUserNotFoundException::new);
+        TwitchUser user = twitch.findUser(TwitchLogins.normalize(login)).orElseThrow(TwitchUserNotFoundException::new);
         Optional<TwitchSubscription> previous = subscriptions.find();
         previous.map(TwitchSubscription::subscriptionId).ifPresent(this::unsubscribeQuietly);
         Instant now = clock.instant();
+        if (channels.find().isEmpty()) {
+            channels.save(TwitchChannel.of(user, now));
+        }
         boolean sameChannel = previous.filter(p -> p.broadcasterId().equals(user.id())).isPresent();
         TwitchSubscription created = new TwitchSubscription(user.id(), user.login(), user.displayName(), null,
                 newSecret(), TwitchSubscription.MISSING, sameChannel ? previous.get().lastStreamId() : null,

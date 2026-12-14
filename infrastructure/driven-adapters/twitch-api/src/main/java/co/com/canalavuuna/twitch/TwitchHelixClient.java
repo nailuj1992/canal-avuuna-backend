@@ -2,6 +2,7 @@ package co.com.canalavuuna.twitch;
 
 import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchUser;
+import co.com.canalavuuna.model.twitch.clip.TwitchClip;
 import co.com.canalavuuna.model.twitch.exceptions.TwitchRequestFailedException;
 import co.com.canalavuuna.model.twitch.gateways.TwitchClient;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +21,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -46,6 +51,9 @@ public class TwitchHelixClient implements TwitchClient {
     private final String apiBase;
     private final HttpClient http;
     private final JsonMapper json = JsonMapper.builder().build();
+    /** Tope de paginas (100 clips cada una) por intervalo: evita un bucle si Twitch repite el cursor. */
+    static final int MAX_CLIP_PAGES = 50;
+
     private final AtomicReference<AppToken> token = new AtomicReference<>();
 
     @Autowired
@@ -139,6 +147,58 @@ public class TwitchHelixClient implements TwitchClient {
         }
         return Optional.of(new TwitchStream(stream.path("id").asString(), blankToNull(stream.path("title")),
                 blankToNull(stream.path("game_name"))));
+    }
+
+    @Override
+    public List<TwitchClip> clips(String broadcasterId, Instant from, Instant to) {
+        List<TwitchClip> result = new ArrayList<>();
+        String cursor = "";
+        for (int page = 0; page < MAX_CLIP_PAGES; page++) {
+            JsonNode body = helix("GET", "/clips?broadcaster_id=" + encode(broadcasterId) + "&first=100&started_at="
+                    + encode(from.toString()) + "&ended_at=" + encode(to.toString())
+                    + (cursor.isBlank() ? "" : "&after=" + encode(cursor)), null, "clips");
+            for (JsonNode clip : body.path("data")) {
+                toClip(clip).ifPresent(result::add);
+            }
+            cursor = body.path("pagination").path("cursor").asString("");
+            if (cursor.isBlank() || body.path("data").isEmpty()) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static Optional<TwitchClip> toClip(JsonNode clip) {
+        String id = clip.path("id").asString("");
+        if (!TwitchClip.isValidId(id)) {
+            return Optional.empty();
+        }
+        Instant createdAt;
+        try {
+            createdAt = Instant.parse(clip.path("created_at").asString(""));
+        } catch (DateTimeParseException e) {
+            return Optional.empty();
+        }
+        return Optional.of(new TwitchClip(id, truncate(clip.path("title").asString(""), 255),
+                truncate(blankToNull(clip.path("creator_name")), 100), Math.max(0, clip.path("view_count").asLong(0)),
+                Math.max(0, clip.path("duration").asDouble(0)), createdAt,
+                twitchImage(clip.path("thumbnail_url").asString("")), false));
+    }
+
+    /** Solo miniaturas https de Twitch: son los hosts que permite la CSP del front. */
+    static String twitchImage(String url) {
+        try {
+            URI uri = URI.create(url);
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            boolean twitchHost = host.equals("static-cdn.jtvnw.net") || host.equals("clips-media-assets2.twitch.tv");
+            return "https".equals(uri.getScheme()) && twitchHost && url.length() <= 500 ? url : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static String truncate(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
     }
 
     private JsonNode helix(String method, String path, String body, String operation) {

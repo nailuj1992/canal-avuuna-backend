@@ -2,7 +2,10 @@ package co.com.canalavuuna.model.twitch.gateways;
 
 import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchUser;
+import co.com.canalavuuna.model.twitch.clip.TwitchClip;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -30,4 +33,10 @@ public interface TwitchClient {
 
     /** El directo en curso del canal; vacio si no esta en directo (o Twitch aun no lo lista). */
     Optional<TwitchStream> currentStream(String broadcasterId);
+
+    /**
+     * Los clips del canal creados en [{@code from}, {@code to}), todas las paginas. Twitch los devuelve por vistas, no
+     * por fecha: quien quiera todos debe pedirlos por intervalos.
+     */
+    List<TwitchClip> clips(String broadcasterId, Instant from, Instant to);
 }

@@ -1,11 +1,12 @@
 # Canal Avuuna — backend
 
-API del sitio del canal: enlaces oficiales, catálogo del canal principal de YouTube y relatos de Avuuna. Java 25 +
+API del sitio del canal: enlaces oficiales, catálogo del canal principal de YouTube, clips de Twitch y relatos de
+Avuuna. Java 25 +
 Spring Boot 4 con el scaffold Clean Architecture de Bancolombia. Las reglas para
 contribuir están en [AGENTS.md](AGENTS.md).
 
 Estado: **en producción** (Railway). Incluye login del administrador con GitHub, enlaces oficiales, catálogo de
-YouTube (videos, Shorts y listas), relatos con editor y programación, respaldos semanales y avisos en Discord
+YouTube (videos, Shorts y listas), clips de Twitch, relatos con editor y programación, respaldos semanales y avisos en Discord
 (capítulos, videos, Shorts, estrenos y directos de Twitch).
 
 ## Requisitos
@@ -16,7 +17,7 @@ YouTube (videos, Shorts y listas), relatos con editor y programación, respaldos
 ## Base de datos
 
 Se usa un **proyecto propio de Supabase** (PostgreSQL). Un esquema por módulo
-(`identity`, `links`, `youtube`, `stories`); el historial de Flyway vive en `identity`. **No actives nunca
+(`identity`, `links`, `youtube`, `stories`, `discord`, `twitch`); el historial de Flyway vive en `identity`. **No actives nunca
 `baseline-on-migrate`.**
 
 Ojo: la base es la misma para local y producción, así que una migración que corre en local ya quedó aplicada en la
@@ -65,6 +66,11 @@ omiten.
 | `GET /api/public/playlists/{playlistId}` | público | Una playlist con sus videos en el orden de YouTube |
 | `GET /api/admin/youtube/status` | admin | Configuración, corrida en curso o última, totales |
 | `POST /api/admin/youtube/sync` | admin | Sincroniza ahora (202; en segundo plano, 1 min entre corridas) |
+| `GET /api/public/clips/info` | público | Clips de Twitch: canal, cuántos se muestran, última sincronización |
+| `GET /api/public/clips?order=popular\|recent&page=0&size=24` | público | Clips paginados, sin los ocultos (por defecto, los más vistos) |
+| `GET /api/admin/clips/status` · `POST /api/admin/clips/sync` | admin | Estado de los clips · sincronizar ahora (1 min entre corridas) |
+| `PUT /api/admin/clips/channel/{login}` · `DELETE /api/admin/clips/channel` | admin | Canal de Twitch de los clips (sincroniza al conectar) · quitarlo |
+| `GET /api/admin/clips?order=&page=&size=` · `PUT /api/admin/clips/{clipId}/hidden` | admin | Todos los clips, ocultos incluidos · `{ "hidden": true }` oculta uno del sitio |
 | `PUT /api/admin/links/order` | admin | Nuevo orden: `{ "ids": [...] }` con todos los ids exactamente una vez (si no, 409 `LNK-0409`) |
 | `GET /api/public/stories` | público | Relatos con algo publicado: totales y fecha del último capítulo (caché 60 s) |
 | `GET /api/public/stories/{storySlug}` | público | Un relato con sus libros y capítulos publicados en orden de lectura |
@@ -77,7 +83,7 @@ omiten.
 | `GET /api/admin/backups` · `POST /api/admin/backups` | admin | Respaldos guardados (`configured=false` sin Supabase) · guardar uno ahora |
 | `GET /api/admin/backups/now` · `GET /api/admin/backups/{name}` | admin | Descargar un respaldo JSON al momento · uno guardado |
 | `GET /share/{storySlug}[/{bookSlug}/{chapterSlug}]` | público | HTML con Open Graph para compartir; redirige al lector del front |
-| `GET /sitemap.xml` | público | Páginas públicas del front (relatos y capítulos publicados) |
+| `GET /sitemap.xml` | público | Páginas públicas del front (videos, clips, relatos y capítulos publicados) |
 | `POST /api/admin/books/{bookId}/chapters`, `PUT /api/admin/books/{bookId}/chapters/order` | admin | Crea (como borrador) y ordena capítulos |
 | `GET/PUT/DELETE /api/admin/chapters/{chapterId}` | admin | Lee, guarda (con `version`; 409 si cambió en otro lado) o borra un capítulo |
 | `PUT /api/admin/chapters/{chapterId}/publication` | admin | `{ "mode": "DRAFT" \| "NOW" \| "SCHEDULE", "publishAt": "ISO-8601" }` |
@@ -214,10 +220,25 @@ suscripción (`twitch.subscription`, nunca sale por la API ni entra en los respa
 se rechazan. Si Twitch da de baja la suscripción (p. ej. el back estuvo caído mucho tiempo), el back la vuelve a crear
 en la siguiente revisión (cada hora y al arrancar).
 
+## Clips de Twitch
+
+La página `/clips` del front muestra los clips del canal de Twitch, copiados a la base (`twitch.clip`). Usa la misma
+aplicación de Twitch que los directos (`TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET`); no hace falta nada más.
+
+- El canal (`twitch.channel`) se elige en el panel, en **Clips**. Al conectar los directos, si los clips aún no tenían
+  canal, toman ese. Es independiente: desconectar los avisos de directo no quita los clips.
+- Se sincroniza poco después de arrancar, cada 3 horas (`app.twitch.clips-sync-interval`) y con "Sincronizar ahora".
+  Cada vez se recorren todos los clips (Twitch los da por vistas, no por fecha, así que se piden por intervalos de 120
+  días desde 2016): se actualizan las vistas y desaparecen los borrados en Twitch. Si Twitch falla, no se toca lo
+  guardado y el error se ve en el panel.
+- Cualquier espectador puede crear un clip: desde el panel se puede **ocultar** cada uno. Los ocultos se guardan aparte
+  (`twitch.hidden_clip`), así que siguen ocultos aunque el clip desaparezca y vuelva, y entran en los respaldos.
+
 ## Respaldos
 
 - Formato `avuuna-backup` v1 (JSON legible): enlaces, relatos, libros, capítulos con su texto (Tiptap como JSON, también
-  borradores) y el registro de imágenes. El catálogo de YouTube no entra: se recupera sincronizando.
+  borradores), el registro de imágenes y los ids de los clips de Twitch ocultos (`hiddenClips`). El catálogo de YouTube
+  y los clips no entran: se recuperan sincronizando.
 - Cada domingo 08:00 UTC (`BACKUP_CRON`) y al arrancar si el último tiene más de 7 días, se guarda uno en el bucket
   **privado** `backups` de Supabase Storage (`SUPABASE_BACKUP_BUCKET`), creado automáticamente. Se conservan 12.
 - Las imágenes ya viven en Supabase Storage y no se copian; el respaldo guarda sus URLs.

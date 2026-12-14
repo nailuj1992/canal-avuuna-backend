@@ -106,7 +106,19 @@ public enum MessagesEnum {
     TWITCH_INVALID_LOGIN(400, "Write the Twitch channel name as it appears in its URL (twitch.tv/name)", "TWT-0400"),
     TWITCH_USER_NOT_FOUND(404, "There is no Twitch channel with that name", "TWT-0404"),
     TWITCH_REQUEST_FAILED(502, "Twitch did not accept the request; try again", "TWT-0502"),
-    TWITCH_NOT_CONFIGURED(503, "Twitch is not configured: set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET", "TWT-0503");
+    TWITCH_NOT_CONFIGURED(503, "Twitch is not configured: set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET", "TWT-0503"),
+
+    // Twitch: clips
+    CLIPS_FETCHED(200, "Clips retrieved", "CLP-0001"),
+    CLIPS_STATUS_FETCHED(200, "Clips status retrieved", "CLP-0002"),
+    CLIPS_SYNCED(200, "Clips synced", "CLP-0003"),
+    CLIP_VISIBILITY_UPDATED(200, "Clip visibility updated", "CLP-0004"),
+    CLIPS_CHANNEL_CONNECTED(200, "Twitch channel for clips connected", "CLP-0005"),
+    CLIPS_CHANNEL_DISCONNECTED(200, "Twitch channel for clips disconnected", "CLP-0006"),
+    CLIP_NOT_FOUND(404, "Clip not found", "CLP-0404"),
+    TWITCH_CHANNEL_MISSING(409, "Connect a Twitch channel first", "CLP-0409"),
+    CLIP_SYNC_RUNNING(409, "A clips sync is already running", "CLP-0410"),
+    CLIP_SYNC_TOO_SOON(429, "Wait a minute before syncing again", "CLP-0429");
 
     private final int code;
     private final String message;

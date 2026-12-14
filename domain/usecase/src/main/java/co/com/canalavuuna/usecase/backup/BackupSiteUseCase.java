@@ -11,6 +11,7 @@ import co.com.canalavuuna.model.link.gateways.SocialLinkRepository;
 import co.com.canalavuuna.model.story.gateways.BookRepository;
 import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.model.story.gateways.StoryRepository;
+import co.com.canalavuuna.model.twitch.gateways.TwitchClipRepository;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -29,18 +30,20 @@ public class BackupSiteUseCase {
     private final BookRepository books;
     private final ChapterRepository chapters;
     private final StoryImageRepository images;
+    private final TwitchClipRepository clips;
     private final SnapshotEncoder encoder;
     private final BackupStorage storage;
     private final Clock clock;
 
     public BackupSiteUseCase(SocialLinkRepository links, StoryRepository stories, BookRepository books,
-                             ChapterRepository chapters, StoryImageRepository images, SnapshotEncoder encoder,
-                             BackupStorage storage, Clock clock) {
+                             ChapterRepository chapters, StoryImageRepository images, TwitchClipRepository clips,
+                             SnapshotEncoder encoder, BackupStorage storage, Clock clock) {
         this.links = links;
         this.stories = stories;
         this.books = books;
         this.chapters = chapters;
         this.images = images;
+        this.clips = clips;
         this.encoder = encoder;
         this.storage = storage;
         this.clock = clock;
@@ -48,7 +51,7 @@ public class BackupSiteUseCase {
 
     public SiteSnapshot snapshot() {
         return new SiteSnapshot(clock.instant(), links.findAllOrdered(), stories.findAllOrdered(), books.findAll(),
-                chapters.findAll(), images.findAll());
+                chapters.findAll(), images.findAll(), clips.hiddenIds());
     }
 
     /** El respaldo de este momento, listo para descargar (no se guarda). */
