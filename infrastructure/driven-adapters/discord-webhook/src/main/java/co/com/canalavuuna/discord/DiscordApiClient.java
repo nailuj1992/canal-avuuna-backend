@@ -1,5 +1,6 @@
 package co.com.canalavuuna.discord;
 
+import co.com.canalavuuna.model.discord.DiscordCard;
 import co.com.canalavuuna.model.discord.DiscordChannel;
 import co.com.canalavuuna.model.discord.DiscordMessage;
 import co.com.canalavuuna.model.discord.DiscordPurpose;
@@ -32,7 +33,8 @@ import java.util.Base64;
  *       un webhook en ese canal y lo entrega al canjear el {@code code}. No hace falta bot.</li>
  *   <li>Anunciar: un mensaje al webhook. El texto ya viene armado (plantilla del panel); aqui solo se decide a quien
  *       puede notificar ({@code allowed_mentions}): unicamente a la mencion elegida en el panel, nunca a una que
- *       aparezca en un titulo.</li>
+ *       aparezca en un titulo. Si el anuncio trae tarjeta (directos), va como embed con un boton de enlace; si Discord
+ *       rechaza el boton, se reenvia sin el.</li>
  * </ul>
  * El token del webhook y el secreto de la aplicacion nunca aparecen en excepciones ni en logs.
  */
@@ -103,7 +105,19 @@ public class DiscordApiClient implements DiscordClient {
 
     @Override
     public void send(DiscordChannel channel, DiscordMessage message, boolean notify) {
-        execute(channel, body(message, notify));
+        DiscordCard card = message.card();
+        if (card == null || card.buttonLabel() == null) {
+            execute(channel, body(message, notify, false), "?wait=true");
+            return;
+        }
+        // with_components: Discord acepta botones de enlace en webhooks. Si aun asi rechaza el boton (400), el
+        // anuncio sale igual, sin el: la tarjeta ya enlaza al canal.
+        HttpResponse<String> response = post(channel, body(message, notify, true), "?wait=true&with_components=true");
+        if (response.statusCode() == 400) {
+            execute(channel, body(message, notify, false), "?wait=true");
+            return;
+        }
+        check(response);
     }
 
     @Override
@@ -116,8 +130,22 @@ public class DiscordApiClient implements DiscordClient {
     }
 
     String body(DiscordMessage message, boolean notify) {
+        return body(message, notify, true);
+    }
+
+    String body(DiscordMessage message, boolean notify, boolean withButton) {
         ObjectNode body = json.createObjectNode();
         body.put("content", message.content());
+        DiscordCard card = message.card();
+        if (card != null) {
+            embed(body.putArray("embeds").addObject(), card);
+            if (withButton && card.buttonLabel() != null && isHttps(card.url())) {
+                ObjectNode button = body.putArray("components").addObject().put("type", 1)
+                        .putArray("components").addObject();
+                // type 2 = boton, style 5 = enlace (abre la URL; no llama al back).
+                button.put("type", 2).put("style", 5).put("label", card.buttonLabel()).put("url", card.url());
+            }
+        }
         // El texto puede traer menciones escritas a mano o en un titulo: ninguna notifica. Solo la elegida en el panel,
         // y solo si notify (un mensaje de prueba no molesta a nadie).
         ObjectNode mentions = body.putObject("allowed_mentions");
@@ -134,12 +162,57 @@ public class DiscordApiClient implements DiscordClient {
         return body.toString();
     }
 
-    private void execute(DiscordChannel channel, String body) {
-        // wait=true: Discord responde 200 cuando el mensaje ya esta en el canal (sin el, 204 antes de crearlo).
-        HttpResponse<String> response = send(HttpRequest.newBuilder(webhookUri(channel, "?wait=true"))
+    /** Los valores van como texto plano (en un embed Discord no interpreta menciones); las URLs, solo https. */
+    private static void embed(ObjectNode embed, DiscordCard card) {
+        if (card.authorName() != null) {
+            ObjectNode author = embed.putObject("author").put("name", card.authorName());
+            if (isHttps(card.url())) {
+                author.put("url", card.url());
+            }
+            if (isHttps(card.authorIconUrl())) {
+                author.put("icon_url", card.authorIconUrl());
+            }
+        }
+        if (card.title() != null) {
+            embed.put("title", card.title());
+        }
+        if (isHttps(card.url())) {
+            embed.put("url", card.url());
+        }
+        embed.put("color", card.color());
+        if (!card.fields().isEmpty()) {
+            ArrayNode fields = embed.putArray("fields");
+            card.fields().forEach(f -> fields.addObject().put("name", f.name()).put("value", f.value())
+                    .put("inline", f.inline()));
+        }
+        if (isHttps(card.imageUrl())) {
+            embed.putObject("image").put("url", card.imageUrl());
+        }
+        if (card.footer() != null) {
+            embed.putObject("footer").put("text", card.footer());
+        }
+        if (card.timestamp() != null) {
+            embed.put("timestamp", card.timestamp().toString());
+        }
+    }
+
+    private static boolean isHttps(String url) {
+        return url != null && url.startsWith("https://") && url.length() <= 2000;
+    }
+
+    /** wait=true: Discord responde 200 cuando el mensaje ya esta en el canal (sin el, 204 antes de crearlo). */
+    private void execute(DiscordChannel channel, String body, String query) {
+        check(post(channel, body, query));
+    }
+
+    private HttpResponse<String> post(DiscordChannel channel, String body, String query) {
+        return send(HttpRequest.newBuilder(webhookUri(channel, query))
                 .timeout(properties.timeout())
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), "webhook");
+    }
+
+    private void check(HttpResponse<String> response) {
         if (response.statusCode() == 404) {
             throw new DiscordRequestFailedException("The webhook no longer exists in Discord (deleted?): "
                     + "connect the channel again", null);

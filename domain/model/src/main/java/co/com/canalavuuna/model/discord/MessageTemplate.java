@@ -31,7 +31,8 @@ public record MessageTemplate(MessageKind kind, String text, Mention mention, St
             throw new IllegalArgumentException("Message template without kind");
         }
         text = text == null ? "" : text.replace("\r\n", "\n").strip();
-        if (text.isEmpty() || text.length() > MAX_TEXT || !text.contains("{" + MessageKind.LINK + "}")) {
+        if (text.isEmpty() || text.length() > MAX_TEXT
+                || (kind.linkRequired() && !text.contains("{" + MessageKind.LINK + "}"))) {
             throw new InvalidMessageTemplateException();
         }
         Matcher matcher = VARIABLE.matcher(text);

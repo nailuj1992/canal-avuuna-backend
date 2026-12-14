@@ -5,8 +5,8 @@ import java.util.Map;
 
 /**
  * Cada tipo de anuncio, con el canal al que va, las variables que admite su plantilla, el texto por defecto y datos de
- * ejemplo (para la vista previa y el mensaje de prueba). Toda plantilla debe llevar {@code {enlace}}: es lo que Discord
- * despliega con la vista previa.
+ * ejemplo (para la vista previa y el mensaje de prueba). Las plantillas llevan {@code {enlace}} (lo que Discord
+ * despliega con la vista previa), salvo la de directos: ver {@link #linkRequired()}.
  */
 public enum MessageKind {
 
@@ -24,7 +24,7 @@ public enum MessageKind {
             "🎬 ¡El estreno ya empezó!\n## {titulo}\n{enlace}",
             Map.of("titulo", "Estreno de ejemplo", "enlace", "https://www.youtube.com/@avuuna")),
     LIVE(DiscordPurpose.LIVE, List.of("canal", "titulo", "juego", "enlace"),
-            "🔴 **{canal}** está en directo en Twitch\n## {titulo}\n🎮 {juego}\n{enlace}",
+            "🔴 ¡**{canal}** está en directo!",
             Map.of("canal", "Náiluj", "titulo", "Directo de ejemplo", "juego", "Just Chatting",
                     "enlace", "https://www.twitch.tv/"));
 
@@ -56,5 +56,14 @@ public enum MessageKind {
 
     public Map<String, String> sample() {
         return sample;
+    }
+
+    /**
+     * Si el texto debe llevar {@code {enlace}}: es lo que Discord despliega con la vista previa. Los directos no: su
+     * tarjeta ya enlaza al canal y trae el boton "Ver directo" (con el enlace en el texto, Discord añadiria otra
+     * vista previa).
+     */
+    public boolean linkRequired() {
+        return this != LIVE;
     }
 }

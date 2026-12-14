@@ -154,8 +154,7 @@ public class ManageTwitchLiveUseCase {
             return false;
         }
         TwitchStream stream = currentStream(broadcasterId).orElse(null);
-        TwitchLive live = new TwitchLive(streamId, login, displayName, stream == null ? null : stream.title(),
-                stream == null ? null : stream.gameName());
+        TwitchLive live = TwitchLive.of(streamId, login, displayName, stream, avatar(login));
         try {
             delivery.deliver(channel, live);
         } catch (RuntimeException e) {
@@ -165,11 +164,20 @@ public class ManageTwitchLiveUseCase {
         return true;
     }
 
+    /** Foto del canal para la tarjeta; sin ella si Twitch falla. */
+    private String avatar(String login) {
+        try {
+            return login == null ? null : twitch.findUser(login).map(TwitchUser::profileImageUrl).orElse(null);
+        } catch (TwitchRequestFailedException e) {
+            return null;
+        }
+    }
+
     private Optional<TwitchStream> currentStream(String broadcasterId) {
         try {
             return twitch.currentStream(broadcasterId);
         } catch (TwitchRequestFailedException e) {
-            // Se anuncia sin titulo ni categoria.
+            // Se anuncia sin titulo, categoria ni captura.
             return Optional.empty();
         }
     }

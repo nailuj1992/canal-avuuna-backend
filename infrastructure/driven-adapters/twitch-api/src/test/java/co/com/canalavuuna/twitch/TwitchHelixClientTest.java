@@ -136,6 +136,27 @@ class TwitchHelixClientTest {
     }
 
     @Test
+    void streamsBringViewersStartAndAFreshThumbnail() {
+        reply("GET /helix/streams", 200, """
+                {"data":[{"id":"st1","title":"Conociendo Praga","game_name":"IRL","viewer_count":7,
+                "started_at":"2026-12-14T17:40:00Z",
+                "thumbnail_url":"https://static-cdn.jtvnw.net/previews-ttv/live_user_nailuj-{width}x{height}.jpg"}]}""");
+        reply("GET /helix/users", 200, """
+                {"data":[{"id":"42","login":"nailuj_","display_name":"Nailuj_",
+                "profile_image_url":"https://static-cdn.jtvnw.net/jtv_user_pictures/a.png"}]}""");
+        TwitchHelixClient client = client();
+
+        TwitchStream stream = client.currentStream("42").orElseThrow();
+
+        assertThat(stream.viewerCount()).isEqualTo(7L);
+        assertThat(stream.startedAt()).isEqualTo(Instant.parse("2026-12-14T17:40:00Z"));
+        assertThat(stream.thumbnailUrl())
+                .startsWith("https://static-cdn.jtvnw.net/previews-ttv/live_user_nailuj-1280x720.jpg?t=");
+        assertThat(client.findUser("nailuj_").orElseThrow().profileImageUrl())
+                .isEqualTo("https://static-cdn.jtvnw.net/jtv_user_pictures/a.png");
+    }
+
+    @Test
     void unknownUserIsEmpty() {
         reply("GET /helix/users", 200, "{\"data\":[]}");
         assertThat(client().findUser("nadie")).isEmpty();

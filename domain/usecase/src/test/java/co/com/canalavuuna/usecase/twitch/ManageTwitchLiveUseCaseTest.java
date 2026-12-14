@@ -2,6 +2,8 @@ package co.com.canalavuuna.usecase.twitch;
 
 import co.com.canalavuuna.model.discord.DiscordPurpose;
 import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
+import co.com.canalavuuna.model.discord.DiscordCard;
+import co.com.canalavuuna.model.discord.DiscordMessage;
 import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchSubscription;
 import co.com.canalavuuna.model.twitch.TwitchUser;
@@ -136,15 +138,27 @@ class ManageTwitchLiveUseCaseTest {
     void streamOnlineIsAnnouncedOnceWithTitleAndGame() {
         discord.connect(DiscordPurpose.LIVE, NOW);
         manage.connect("nailuj_");
-        twitch.stream = Optional.of(new TwitchStream("st-1", "Jugando *algo*", "Hades II"));
+        twitch.stream = Optional.of(new TwitchStream("st-1", "Jugando *algo*", "Hades II", 3L,
+                "https://static-cdn.jtvnw.net/previews-ttv/live_user_nailuj_-1280x720.jpg?t=1", NOW));
 
         assertThat(manage.streamOnline("b-nailuj_", "st-1", "nailuj_", "Nailuj_")).isTrue();
         assertThat(manage.streamOnline("b-nailuj_", "st-1", "nailuj_", "Nailuj_")).isFalse();
 
         assertThat(discord.client.sent).singleElement().satisfies(sent -> {
             assertThat(sent.purpose()).isEqualTo(DiscordPurpose.LIVE);
-            assertThat(sent.message().content()).isEqualTo("🔴 **Nailuj\\_** está en directo en Twitch\n"
-                    + "## Jugando \\*algo\\*\n🎮 Hades II\nhttps://www.twitch.tv/nailuj_");
+            assertThat(sent.message().content()).isEqualTo("🔴 ¡**Nailuj\\_** está en directo!");
+            DiscordCard card = sent.message().card();
+            assertThat(card.authorName()).isEqualTo("Nailuj_ está en directo en Twitch");
+            assertThat(card.authorIconUrl()).isEqualTo("https://static-cdn.jtvnw.net/jtv_user_pictures/nailuj_.png");
+            // En la tarjeta el titulo va tal cual: un embed no interpreta markdown en el titulo.
+            assertThat(card.title()).isEqualTo("Jugando *algo*");
+            assertThat(card.url()).isEqualTo("https://www.twitch.tv/nailuj_");
+            assertThat(card.fields()).extracting(DiscordCard.Field::name, DiscordCard.Field::value)
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple("Categoría", "Hades II"),
+                            org.assertj.core.groups.Tuple.tuple("Espectadores", "3"));
+            assertThat(card.imageUrl()).startsWith("https://static-cdn.jtvnw.net/previews-ttv/");
+            assertThat(card.timestamp()).isEqualTo(NOW);
+            assertThat(card.buttonLabel()).isEqualTo("Ver directo");
         });
     }
 
@@ -156,8 +170,11 @@ class ManageTwitchLiveUseCaseTest {
 
         manage.streamOnline("b-nailuj_", "st-1", "nailuj_", "");
 
-        assertThat(discord.client.sent.getFirst().message().content())
-                .isEqualTo("🔴 **nailuj\\_** está en directo en Twitch\nhttps://www.twitch.tv/nailuj_");
+        DiscordMessage message = discord.client.sent.getFirst().message();
+        assertThat(message.content()).isEqualTo("🔴 ¡**nailuj\\_** está en directo!");
+        assertThat(message.card().title()).isEqualTo("Directo en Twitch");
+        assertThat(message.card().fields()).isEmpty();
+        assertThat(message.card().imageUrl()).isNull();
     }
 
     @Test
@@ -216,7 +233,7 @@ class ManageTwitchLiveUseCaseTest {
         public Optional<TwitchUser> findUser(String login) {
             return login.equals("nadie") ? Optional.empty()
                     : Optional.of(new TwitchUser("b-" + login, login, Character.toUpperCase(login.charAt(0))
-                    + login.substring(1)));
+                    + login.substring(1), "https://static-cdn.jtvnw.net/jtv_user_pictures/" + login + ".png"));
         }
 
         @Override

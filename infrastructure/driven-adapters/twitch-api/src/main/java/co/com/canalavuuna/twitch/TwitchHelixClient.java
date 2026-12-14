@@ -84,7 +84,7 @@ public class TwitchHelixClient implements TwitchClient {
             return Optional.empty();
         }
         return Optional.of(new TwitchUser(user.path("id").asString(), user.path("login").asString(login),
-                user.path("display_name").asString(null)));
+                user.path("display_name").asString(null), twitchImage(user.path("profile_image_url").asString(""))));
     }
 
     @Override
@@ -145,8 +145,10 @@ public class TwitchHelixClient implements TwitchClient {
         if (stream.path("id").asString("").isBlank()) {
             return Optional.empty();
         }
+        JsonNode viewers = stream.path("viewer_count");
         return Optional.of(new TwitchStream(stream.path("id").asString(), blankToNull(stream.path("title")),
-                blankToNull(stream.path("game_name"))));
+                blankToNull(stream.path("game_name")), viewers.isNumber() ? Long.valueOf(viewers.asLong()) : null,
+                streamThumbnail(stream.path("thumbnail_url").asString("")), instant(stream.path("started_at"))));
     }
 
     @Override
@@ -183,6 +185,23 @@ public class TwitchHelixClient implements TwitchClient {
                 truncate(blankToNull(clip.path("creator_name")), 100), Math.max(0, clip.path("view_count").asLong(0)),
                 Math.max(0, clip.path("duration").asDouble(0)), createdAt,
                 twitchImage(clip.path("thumbnail_url").asString("")), false));
+    }
+
+    /**
+     * Captura del directo a 1280x720. Twitch la regenera cada pocos minutos con la misma URL y Discord guarda la primera
+     * que ve: el parametro con la hora evita que muestre una vieja.
+     */
+    private static String streamThumbnail(String template) {
+        String url = twitchImage(template.replace("{width}", "1280").replace("{height}", "720"));
+        return url == null ? null : url + (url.contains("?") ? "&" : "?") + "t=" + Instant.now().getEpochSecond();
+    }
+
+    private static Instant instant(JsonNode node) {
+        try {
+            return node.isString() ? Instant.parse(node.asString()) : null;
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     /** Solo miniaturas https de Twitch: son los hosts que permite la CSP del front. */

@@ -1,6 +1,8 @@
 package co.com.canalavuuna.api.rest.twitch;
 
 import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException;
+import co.com.canalavuuna.model.twitch.TwitchLiveSettings;
+import co.com.canalavuuna.usecase.twitch.ManageTwitchLiveSettingsUseCase;
 import co.com.canalavuuna.usecase.twitch.ManageTwitchLiveUseCase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,8 +16,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Anuncia un directo fuera de la peticion de Twitch. Espera unos segundos antes (Twitch tarda en listar el directo con
- * su titulo y categoria) y, si Discord falla, reintenta unas veces.
+ * Anuncia un directo fuera de la peticion de Twitch. Espera lo que diga el panel antes (por defecto un minuto: Twitch
+ * tarda en listar el directo con su titulo y categoria, y mas aun en generar la captura de la tarjeta) y, si Discord
+ * falla, reintenta unas veces.
  */
 @Component
 public class TwitchStreamOnlineDispatcher implements DisposableBean {
@@ -24,7 +27,7 @@ public class TwitchStreamOnlineDispatcher implements DisposableBean {
     private static final Logger log = LoggerFactory.getLogger(TwitchStreamOnlineDispatcher.class);
 
     private final ManageTwitchLiveUseCase twitch;
-    private final Duration initialDelay;
+    private final ManageTwitchLiveSettingsUseCase settings;
     private final Duration retryDelay;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "twitch-live-announcer");
@@ -32,16 +35,24 @@ public class TwitchStreamOnlineDispatcher implements DisposableBean {
         return thread;
     });
 
-    public TwitchStreamOnlineDispatcher(ManageTwitchLiveUseCase twitch,
-                                        @Value("${app.twitch.announce-delay:PT10S}") Duration initialDelay,
+    public TwitchStreamOnlineDispatcher(ManageTwitchLiveUseCase twitch, ManageTwitchLiveSettingsUseCase settings,
                                         @Value("${app.twitch.retry-delay:PT30S}") Duration retryDelay) {
         this.twitch = twitch;
-        this.initialDelay = initialDelay;
+        this.settings = settings;
         this.retryDelay = retryDelay;
     }
 
     public void dispatch(String broadcasterId, String streamId, String login, String displayName) {
-        schedule(broadcasterId, streamId, login, displayName, 1, initialDelay);
+        schedule(broadcasterId, streamId, login, displayName, 1, announceDelay());
+    }
+
+    private Duration announceDelay() {
+        try {
+            return Duration.ofSeconds(settings.settings().announceDelaySeconds());
+        } catch (RuntimeException e) {
+            log.warn("Could not read the Twitch live settings, using the default wait: {}", e.getMessage());
+            return Duration.ofSeconds(TwitchLiveSettings.DEFAULT_ANNOUNCE_DELAY_SECONDS);
+        }
     }
 
     private void schedule(String broadcasterId, String streamId, String login, String displayName, int attempt,

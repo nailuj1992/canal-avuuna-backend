@@ -160,10 +160,10 @@ El back anuncia en Discord, cada cosa en su canal (se conectan desde el panel, `
 | --- | --- |
 | Capítulos | un capítulo cuando sale (llega su hora programada o se publica "ahora"), con el enlace `/share/...` que Discord despliega con título, extracto e imagen |
 | YouTube | videos y Shorts nuevos, y los estrenos (premieres) **cuando empiezan** |
-| Directos de Twitch | cuando empieza un directo en Twitch (al terminar no se anuncia nada) |
+| Directos de Twitch | cuando empieza un directo en Twitch (al terminar no se anuncia nada): el texto del panel y una tarjeta con la foto del canal, el título enlazado, categoría, espectadores, captura del directo y un botón "Ver directo" |
 
 Los textos se editan en el panel (pestaña **Mensajes**), con variables como `{titulo}` o `{enlace}` (obligatoria: es lo
-que Discord despliega con la vista previa). Ahí también se elige a quién menciona cada tipo de aviso: nadie, un rol,
+que Discord despliega con la vista previa; en los directos es opcional, porque la tarjeta ya enlaza al canal). Ahí también se elige a quién menciona cada tipo de aviso: nadie, un rol,
 `@everyone` o `@here`. Una mención escrita a mano en el texto o en un título nunca notifica a nadie; solo la elegida.
 "Enviar prueba" publica el mensaje con el contenido más reciente (último capítulo publicado, último video o Short del catálogo, canal de Twitch conectado) o, si aún no hay, con datos de ejemplo; la mención se ve pero no notifica.
 
@@ -202,8 +202,9 @@ Cómo funciona:
 
 ### Directos de Twitch
 
-Twitch avisa al back (EventSub, `stream.online`) en cuanto empieza un directo; el back espera unos segundos (para que
-Twitch ya tenga el título y la categoría) y lo anuncia. No hace falta que autorices nada con tu cuenta de streamer: el
+Twitch avisa al back (EventSub, `stream.online`) en cuanto empieza un directo; el back espera un rato (por defecto
+un minuto, para que Twitch ya tenga el título, la categoría y la captura del directo) y lo anuncia. La espera se cambia
+en el panel, en la tarjeta de Twitch del canal de directos (de 0 a 10 minutos). No hace falta que autorices nada con tu cuenta de streamer: el
 back usa un token de aplicación y solo lee datos públicos.
 
 1. En [dev.twitch.tv/console](https://dev.twitch.tv/console) (tu cuenta de Twitch necesita la verificación en dos

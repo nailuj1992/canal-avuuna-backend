@@ -9,7 +9,11 @@ import co.com.canalavuuna.model.story.Chapter;
 import co.com.canalavuuna.model.story.ChapterDraft;
 import co.com.canalavuuna.model.story.Story;
 import co.com.canalavuuna.model.story.StoryDraft;
+import co.com.canalavuuna.model.discord.DiscordCard;
+import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchSubscription;
+import co.com.canalavuuna.model.twitch.TwitchUser;
+import co.com.canalavuuna.model.twitch.gateways.TwitchClient;
 import co.com.canalavuuna.model.twitch.gateways.TwitchSubscriptionRepository;
 import co.com.canalavuuna.model.youtube.Video;
 import co.com.canalavuuna.model.youtube.VideoKind;
@@ -37,6 +41,7 @@ class SampleAnnouncementUseCaseTest {
     private final InMemoryStories store = new InMemoryStories();
     private final List<Video> catalog = new ArrayList<>();
     private TwitchSubscription subscription;
+    private TwitchStream stream;
     private final ManageStoriesUseCase stories = new ManageStoriesUseCase(store.storyRepository,
             store.bookRepository, UUID::randomUUID, clock);
     private final ManageBooksUseCase books = new ManageBooksUseCase(store.storyRepository, store.bookRepository,
@@ -53,6 +58,10 @@ class SampleAnnouncementUseCaseTest {
                 return new PageResult<>(items, 0, 1, items.size());
             })),
             Stubs.stub(TwitchSubscriptionRepository.class, Map.of("find", args -> Optional.ofNullable(subscription))),
+            Stubs.stub(TwitchClient.class, Map.of("isConfigured", args -> true,
+                    "findUser", args -> Optional.of(new TwitchUser("42", "nailuj_", "Nailuj_",
+                            "https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png")),
+                    "currentStream", args -> Optional.ofNullable(stream))),
             clock);
 
     @Test
@@ -99,5 +108,23 @@ class SampleAnnouncementUseCaseTest {
         assertThat(samples.variables(MessageKind.LIVE)).containsEntry("canal", "Nailuj_")
                 .containsEntry("enlace", "https://www.twitch.tv/nailuj_")
                 .containsEntry("titulo", MessageKind.LIVE.sample().get("titulo"));
+        DiscordCard card = samples.announcement(MessageKind.LIVE).card().orElseThrow();
+        assertThat(card.authorName()).isEqualTo("Nailuj_ está en directo en Twitch");
+        assertThat(card.authorIconUrl()).isEqualTo("https://static-cdn.jtvnw.net/jtv_user_pictures/avatar.png");
+        assertThat(card.url()).isEqualTo("https://www.twitch.tv/nailuj_");
+        assertThat(card.imageUrl()).isNull();
+
+        stream = new TwitchStream("st", "Conociendo Praga", "IRL", 12L, "https://static-cdn.jtvnw.net/p.jpg",
+                clock.instant());
+        card = samples.announcement(MessageKind.LIVE).card().orElseThrow();
+        assertThat(card.title()).isEqualTo("Conociendo Praga");
+        assertThat(card.imageUrl()).isEqualTo("https://static-cdn.jtvnw.net/p.jpg");
+        assertThat(card.fields()).extracting(DiscordCard.Field::value).containsExactly("IRL", "12");
+    }
+
+    @Test
+    void liveSampleHasACardEvenWithoutAChannel() {
+        assertThat(samples.announcement(MessageKind.LIVE).card()).isPresent();
+        assertThat(samples.announcement(MessageKind.VIDEO).card()).isEmpty();
     }
 }

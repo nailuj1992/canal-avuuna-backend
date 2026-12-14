@@ -68,7 +68,6 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "app.youtube.sync-enabled=false",
                 "app.twitch.reconcile-initial-delay=PT1H",
                 "app.twitch.clips-sync-initial-delay=PT1H",
-                "app.twitch.announce-delay=PT0S",
                 "app.twitch.retry-delay=PT0.1S",
                 "spring.security.oauth2.client.registration.github.client-id=test-client-id",
                 "spring.security.oauth2.client.registration.github.client-secret=test-client-secret"
@@ -131,7 +130,9 @@ class LiveAndVideoAnnouncementsIntegrationTest {
                         throw new co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException(
                                 "HTTP 500", null);
                     }
-                    discord.add(channel.purpose() + " " + message.mention() + " " + message.content());
+                    discord.add(channel.purpose() + " " + message.mention() + " " + message.content()
+                            + (message.card() == null ? "" : " [" + message.card().title() + " | "
+                            + message.card().buttonLabel() + "]"));
                 }
 
                 @Override
@@ -245,6 +246,7 @@ class LiveAndVideoAnnouncementsIntegrationTest {
         jdbc.update("delete from twitch.clip");
         jdbc.update("delete from twitch.hidden_clip");
         jdbc.update("delete from twitch.clip_sync");
+        jdbc.update("delete from twitch.live_settings");
         Fakes.clips.clear();
         jdbc.update("delete from youtube.upload_announcement");
         Fakes.discord.clear();
@@ -266,6 +268,13 @@ class LiveAndVideoAnnouncementsIntegrationTest {
         assertThat(get("/api/admin/twitch", null).statusCode()).isEqualTo(401);
         assertThat(get("/api/admin/twitch", session).body()).contains("\"connected\":false");
         assertThat(write("PUT", "/api/admin/twitch/no%20valido").statusCode()).isEqualTo(400);
+        // La espera antes de anunciar se ajusta en el panel (por defecto un minuto).
+        assertThat(get("/api/admin/twitch", session).body()).contains("\"announceDelaySeconds\":60");
+        assertThat(write("PATCH", "/api/admin/twitch", "{\"announceDelaySeconds\":601}").statusCode())
+                .isEqualTo(400);
+        HttpResponse<String> noWait = write("PATCH", "/api/admin/twitch", "{\"announceDelaySeconds\":0}");
+        assertThat(noWait.statusCode()).isEqualTo(200);
+        assertThat(noWait.body()).contains("\"announceDelaySeconds\":0");
 
         HttpResponse<String> connected = write("PUT", "/api/admin/twitch/Nailuj_");
         assertThat(connected.statusCode()).isEqualTo(200);
@@ -299,8 +308,7 @@ class LiveAndVideoAnnouncementsIntegrationTest {
             Thread.sleep(100);
         }
         Thread.sleep(300);
-        assertThat(Fakes.discord).containsExactly("LIVE NONE 🔴 **Nailuj\\_** está en directo en Twitch\n"
-                + "## Jugando algo\n🎮 Hades II\nhttps://www.twitch.tv/nailuj_");
+        assertThat(Fakes.discord).containsExactly("LIVE NONE 🔴 ¡**Nailuj\\_** está en directo! [Jugando algo | Ver directo]");
 
         // Revocada: se ve en el panel; desconectar la borra.
         String revocation = "{\"subscription\":{\"id\":\"sub-1\",\"type\":\"stream.online\","

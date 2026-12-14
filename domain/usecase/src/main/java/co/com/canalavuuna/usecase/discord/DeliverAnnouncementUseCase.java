@@ -40,7 +40,7 @@ public class DeliverAnnouncementUseCase {
      */
     public void deliver(DiscordChannel channel, Announcement announcement) {
         DiscordMessage message = templates.find(announcement.kind()).render(announcement.variables());
-        send(channel, message, true);
+        send(channel, announcement.card().map(message::withCard).orElse(message), true);
     }
 
     /** Envia y guarda el resultado en el canal. {@code notify} false: la mencion no notifica (mensajes de prueba). */
