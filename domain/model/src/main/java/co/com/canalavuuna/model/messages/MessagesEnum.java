@@ -94,7 +94,7 @@ public enum MessagesEnum {
     DISCORD_TEMPLATE_SAVED(200, "Discord message saved", "DSC-0006"),
     DISCORD_TEMPLATE_RESET(200, "Discord message restored to its default text", "DSC-0007"),
     DISCORD_INVALID_ROLE(400, "The role must be the numeric id of a Discord role", "DSC-0400"),
-    DISCORD_INVALID_TEMPLATE(400, "The message must include {enlace}, use only its own variables and have at most 1800 characters", "DSC-0401"),
+    DISCORD_INVALID_TEMPLATE(400, "The message must include {enlace} (except live streams), use only its own variables and have at most 1800 characters", "DSC-0401"),
     DISCORD_NOT_CONNECTED(409, "No Discord channel is connected", "DSC-0409"),
     DISCORD_REQUEST_FAILED(502, "Discord did not accept the request; try again", "DSC-0502"),
     DISCORD_NOT_CONFIGURED(503, "Discord is not configured: set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET", "DSC-0503"),

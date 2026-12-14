@@ -11,6 +11,7 @@ import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException
 import co.com.canalavuuna.model.story.gateways.BookRepository;
 import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.model.story.gateways.StoryRepository;
+import co.com.canalavuuna.model.twitch.gateways.TwitchClient;
 import co.com.canalavuuna.model.twitch.gateways.TwitchSubscriptionRepository;
 import co.com.canalavuuna.model.youtube.gateways.VideoCatalogRepository;
 import org.junit.jupiter.api.Test;
@@ -35,7 +36,7 @@ class ManageDiscordChannelUseCaseTest {
             Stubs.empty(ChapterRepository.class), Stubs.empty(BookRepository.class),
             Stubs.empty(StoryRepository.class), (story, book, chapter) -> "https://front.test/share/" + chapter,
             Stubs.empty(VideoCatalogRepository.class), Stubs.empty(TwitchSubscriptionRepository.class),
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            Stubs.empty(TwitchClient.class), Clock.fixed(NOW, ZoneOffset.UTC));
     private final ManageDiscordChannelUseCase manage = new ManageDiscordChannelUseCase(channels, setup.templates,
             discord, setup.delivery, samples, Clock.fixed(NOW, ZoneOffset.UTC));
 

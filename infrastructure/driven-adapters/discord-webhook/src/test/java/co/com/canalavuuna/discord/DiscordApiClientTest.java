@@ -1,5 +1,6 @@
 package co.com.canalavuuna.discord;
 
+import co.com.canalavuuna.model.discord.DiscordCard;
 import co.com.canalavuuna.model.discord.DiscordChannel;
 import co.com.canalavuuna.model.discord.DiscordMessage;
 import co.com.canalavuuna.model.discord.DiscordPurpose;
@@ -40,6 +41,8 @@ class DiscordApiClientTest {
     private final List<String> bodies = new ArrayList<>();
     private final List<String> authorizations = new ArrayList<>();
     private int status = 200;
+    /** Si hay, se usan en orden antes que {@code status}. */
+    private final java.util.Deque<Integer> statuses = new java.util.ArrayDeque<>();
     private String response = "{\"id\":\"1\"}";
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -52,7 +55,7 @@ class DiscordApiClientTest {
             authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
             bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+            exchange.sendResponseHeaders(statuses.isEmpty() ? status : statuses.poll(), bytes.length == 0 ? -1 : bytes.length);
             if (bytes.length > 0) {
                 exchange.getResponseBody().write(bytes);
             }
@@ -117,6 +120,65 @@ class DiscordApiClientTest {
         assertThat(body.path("content").asString()).isEqualTo("📖 Nuevo capítulo\n@everyone");
         assertThat(body.path("allowed_mentions").path("parse").size()).isZero();
         assertThat(body.path("allowed_mentions").has("roles")).isFalse();
+    }
+
+    @Test
+    void aCardGoesAsAnEmbedWithALinkButton() {
+        client().send(CHANNEL, MESSAGE.withCard(card()), true);
+
+        assertThat(requests).containsExactly("POST /api/v10/webhooks/111/" + TOKEN
+                + "?wait=true&with_components=true application/json");
+        JsonNode body = json.readTree(bodies.getFirst());
+        JsonNode embed = body.path("embeds").get(0);
+        assertThat(embed.path("author").path("name").asString()).isEqualTo("Nailuj_ está en directo en Twitch");
+        assertThat(embed.path("author").path("icon_url").asString()).isEqualTo("https://static-cdn.jtvnw.net/a.png");
+        assertThat(embed.path("title").asString()).isEqualTo("Conociendo Praga");
+        assertThat(embed.path("url").asString()).isEqualTo("https://www.twitch.tv/nailuj_");
+        assertThat(embed.path("color").asInt()).isEqualTo(0x9146FF);
+        assertThat(embed.path("fields").get(0).path("name").asString()).isEqualTo("Categoría");
+        assertThat(embed.path("fields").get(0).path("inline").asBoolean()).isTrue();
+        assertThat(embed.path("image").path("url").asString()).isEqualTo("https://static-cdn.jtvnw.net/p.jpg");
+        assertThat(embed.path("footer").path("text").asString()).isEqualTo("Twitch");
+        assertThat(embed.path("timestamp").asString()).isEqualTo(NOW.toString());
+        JsonNode button = body.path("components").get(0).path("components").get(0);
+        assertThat(button.path("type").asInt()).isEqualTo(2);
+        assertThat(button.path("style").asInt()).isEqualTo(5);
+        assertThat(button.path("label").asString()).isEqualTo("Ver directo");
+        assertThat(button.path("url").asString()).isEqualTo("https://www.twitch.tv/nailuj_");
+    }
+
+    @Test
+    void ifDiscordRejectsTheButtonTheCardIsSentWithoutIt() {
+        statuses.add(400);
+
+        client().send(CHANNEL, MESSAGE.withCard(card()), true);
+
+        assertThat(requests).hasSize(2);
+        assertThat(requests.get(1)).isEqualTo("POST /api/v10/webhooks/111/" + TOKEN + "?wait=true application/json");
+        JsonNode retry = json.readTree(bodies.get(1));
+        assertThat(retry.has("components")).isFalse();
+        assertThat(retry.path("embeds").get(0).path("title").asString()).isEqualTo("Conociendo Praga");
+    }
+
+    @Test
+    void cardUrlsThatAreNotHttpsAreLeftOut() {
+        client().send(CHANNEL, MESSAGE.withCard(new DiscordCard("Autor", "http://x/a.png", "T", "javascript:x",
+                List.of(), "http://x/p.jpg", null, null, 1, "Ver")), true);
+
+        JsonNode body = json.readTree(bodies.getFirst());
+        JsonNode embed = body.path("embeds").get(0);
+        assertThat(embed.has("url")).isFalse();
+        assertThat(embed.has("image")).isFalse();
+        assertThat(embed.path("author").has("icon_url")).isFalse();
+        assertThat(body.has("components")).isFalse();
+    }
+
+    private static DiscordCard card() {
+        return new DiscordCard("Nailuj_ está en directo en Twitch", "https://static-cdn.jtvnw.net/a.png",
+                "Conociendo Praga", "https://www.twitch.tv/nailuj_",
+                List.of(new DiscordCard.Field("Categoría", "IRL", true),
+                        new DiscordCard.Field("Espectadores", "0", true)),
+                "https://static-cdn.jtvnw.net/p.jpg", "Twitch", NOW, 0x9146FF, "Ver directo");
     }
 
     @Test

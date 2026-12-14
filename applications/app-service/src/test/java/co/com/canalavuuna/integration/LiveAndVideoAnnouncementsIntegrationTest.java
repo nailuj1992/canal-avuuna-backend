@@ -131,7 +131,9 @@ class LiveAndVideoAnnouncementsIntegrationTest {
                         throw new co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException(
                                 "HTTP 500", null);
                     }
-                    discord.add(channel.purpose() + " " + message.mention() + " " + message.content());
+                    discord.add(channel.purpose() + " " + message.mention() + " " + message.content()
+                            + (message.card() == null ? "" : " [" + message.card().title() + " | "
+                            + message.card().buttonLabel() + "]"));
                 }
 
                 @Override
@@ -299,8 +301,7 @@ class LiveAndVideoAnnouncementsIntegrationTest {
             Thread.sleep(100);
         }
         Thread.sleep(300);
-        assertThat(Fakes.discord).containsExactly("LIVE NONE 🔴 **Nailuj\\_** está en directo en Twitch\n"
-                + "## Jugando algo\n🎮 Hades II\nhttps://www.twitch.tv/nailuj_");
+        assertThat(Fakes.discord).containsExactly("LIVE NONE 🔴 ¡**Nailuj\\_** está en directo! [Jugando algo | Ver directo]");
 
         // Revocada: se ve en el panel; desconectar la borra.
         String revocation = "{\"subscription\":{\"id\":\"sub-1\",\"type\":\"stream.online\","

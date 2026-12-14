@@ -1,6 +1,8 @@
 package co.com.canalavuuna.usecase.discord;
 
+import co.com.canalavuuna.model.discord.Announcement;
 import co.com.canalavuuna.model.discord.DiscordChannel;
+import co.com.canalavuuna.model.discord.DiscordMessage;
 import co.com.canalavuuna.model.discord.DiscordPurpose;
 import co.com.canalavuuna.model.discord.DiscordStatus;
 import co.com.canalavuuna.model.discord.MessageKind;
@@ -65,7 +67,9 @@ public class ManageDiscordChannelUseCase {
      */
     public void sendTest(MessageKind kind) {
         DiscordChannel channel = channels.find(kind.purpose()).orElseThrow(DiscordNotConnectedException::new);
-        delivery.send(channel, templates.find(kind).render(samples.variables(kind)), false);
+        Announcement sample = samples.announcement(kind);
+        DiscordMessage message = templates.find(kind).render(sample.variables());
+        delivery.send(channel, sample.card().map(message::withCard).orElse(message), false);
     }
 
     /** Deja de anunciar ahi y borra el webhook en Discord. Sin canal conectado no hace nada. */

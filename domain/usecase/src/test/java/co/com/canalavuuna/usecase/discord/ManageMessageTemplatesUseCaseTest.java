@@ -24,7 +24,9 @@ class ManageMessageTemplatesUseCaseTest {
         assertThat(manage.list()).allSatisfy(t -> {
             assertThat(t.usesDefaultText()).isTrue();
             assertThat(t.mention()).isEqualTo(Mention.NONE);
-            assertThat(t.render(t.kind().sample()).content()).contains(t.kind().sample().get(MessageKind.LINK));
+            if (t.kind().linkRequired()) {
+                assertThat(t.render(t.kind().sample()).content()).contains(t.kind().sample().get(MessageKind.LINK));
+            }
         });
     }
 

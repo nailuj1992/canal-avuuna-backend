@@ -166,10 +166,15 @@ Steps and variables are in the README.
   purpose, V9). Every announcement is an `Announcement` (`MessageKind` + variables) delivered by
   `DeliverAnnouncementUseCase`: it renders the kind's `MessageTemplate` (`discord.message_template`, text NULL = the
   default in `MessageKind`), sends it and stores the result on the channel (`recordResult`, shown in the panel).
-  `MessageTemplate` validates (must contain `{enlace}`, only the kind's variables, <= 1800 chars), escapes variable
+  `MessageTemplate` validates (must contain `{enlace}` unless `MessageKind.linkRequired()` is false — LIVE —, only the
+  kind's variables, <= 1800 chars), escapes variable
   values (not the link) and drops a line whose variable is empty and leaves no text. Only the mention chosen in the
   panel can notify (`allowed_mentions`); test messages (`notify=false`) notify nobody. Adding a variable or kind:
-  update `MessageKind`, its sample and the CHECK constraint (new migration).
+  update `MessageKind`, its sample and the CHECK constraint (new migration). An `Announcement` may add a
+  `DiscordCard` (`card()`): `DiscordApiClient` sends it as an embed (plain values, https URLs only) plus a link button
+  (`components`, `with_components=true`); if Discord answers 400 it resends without the button. `TwitchLive` builds
+  the live card (channel avatar from `/users`, title, category, viewers, 1280x720 stream preview with a `?t=` cache
+  buster, start time, "Ver directo"); the test message (`SampleAnnouncementUseCase.announcement`) carries it too.
 - Chapters: `ChapterAnnouncementConfig` (`@Scheduled`, every `app.discord.poll-interval`, default 1 min)
   → `AnnounceReleasedChaptersUseCase`. Pending = `publish_at <= now AND announced_at IS NULL` (V7, partial index); a
   chapter is marked only after Discord accepted the message (at-least-once: a lost mark means a duplicate, never a lost
