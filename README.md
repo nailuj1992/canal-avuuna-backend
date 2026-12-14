@@ -202,8 +202,9 @@ Cómo funciona:
 
 ### Directos de Twitch
 
-Twitch avisa al back (EventSub, `stream.online`) en cuanto empieza un directo; el back espera unos segundos (para que
-Twitch ya tenga el título y la categoría) y lo anuncia. No hace falta que autorices nada con tu cuenta de streamer: el
+Twitch avisa al back (EventSub, `stream.online`) en cuanto empieza un directo; el back espera un rato (por defecto
+un minuto, para que Twitch ya tenga el título, la categoría y la captura del directo) y lo anuncia. La espera se cambia
+en el panel, en la tarjeta de Twitch del canal de directos (de 0 a 10 minutos). No hace falta que autorices nada con tu cuenta de streamer: el
 back usa un token de aplicación y solo lee datos públicos.
 
 1. En [dev.twitch.tv/console](https://dev.twitch.tv/console) (tu cuenta de Twitch necesita la verificación en dos

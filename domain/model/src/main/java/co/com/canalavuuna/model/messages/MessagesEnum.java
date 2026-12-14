@@ -103,6 +103,8 @@ public enum MessagesEnum {
     TWITCH_STATUS_FETCHED(200, "Twitch status retrieved", "TWT-0001"),
     TWITCH_CONNECTED(200, "Twitch channel connected", "TWT-0002"),
     TWITCH_DISCONNECTED(200, "Twitch channel disconnected", "TWT-0003"),
+    TWITCH_SETTINGS_SAVED(200, "Twitch live settings saved", "TWT-0004"),
+    TWITCH_INVALID_SETTINGS(400, "The wait before announcing a live must be between 0 and 600 seconds", "TWT-0401"),
     TWITCH_INVALID_LOGIN(400, "Write the Twitch channel name as it appears in its URL (twitch.tv/name)", "TWT-0400"),
     TWITCH_USER_NOT_FOUND(404, "There is no Twitch channel with that name", "TWT-0404"),
     TWITCH_REQUEST_FAILED(502, "Twitch did not accept the request; try again", "TWT-0502"),
