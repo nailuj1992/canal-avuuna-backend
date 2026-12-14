@@ -5,6 +5,7 @@ import co.com.canalavuuna.model.discord.exceptions.DiscordRequestFailedException
 import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchSubscription;
 import co.com.canalavuuna.model.twitch.TwitchUser;
+import co.com.canalavuuna.model.twitch.clip.TwitchClip;
 import co.com.canalavuuna.model.twitch.exceptions.InvalidTwitchLoginException;
 import co.com.canalavuuna.model.twitch.exceptions.TwitchNotConfiguredException;
 import co.com.canalavuuna.model.twitch.exceptions.TwitchRequestFailedException;
@@ -33,8 +34,9 @@ class ManageTwitchLiveUseCaseTest {
     private final FakeTwitch twitch = new FakeTwitch();
     private final Subscriptions subscriptions = new Subscriptions();
     private final DiscordFakes.Setup discord = new DiscordFakes.Setup(clock);
+    private final ClipFakes.Channels channels = new ClipFakes.Channels();
     private final ManageTwitchLiveUseCase manage = new ManageTwitchLiveUseCase(twitch, subscriptions,
-            discord.delivery, clock);
+            discord.delivery, channels, clock);
 
     @Test
     void connectSubscribesWithANewSecretSavedBeforehand() {
@@ -48,6 +50,19 @@ class ManageTwitchLiveUseCaseTest {
         assertThat(twitch.secretSavedWhenSubscribing).isTrue();
         assertThat(sub.toString()).doesNotContain(sub.secret());
         assertThat(manage.callbackSecret()).contains(sub.secret());
+        assertThat(channels.current.login()).isEqualTo("nailuj_");
+    }
+
+    @Test
+    void theClipsChannelIsOnlySetWhenThereIsNoneAndSurvivesDisconnecting() {
+        manage.connect("nailuj_");
+        manage.connect("otro_canal");
+
+        assertThat(channels.current.login()).isEqualTo("nailuj_");
+
+        manage.disconnect();
+
+        assertThat(channels.current.login()).isEqualTo("nailuj_");
     }
 
     @Test
@@ -236,6 +251,11 @@ class ManageTwitchLiveUseCaseTest {
                 throw new TwitchRequestFailedException("HTTP 500");
             }
             return stream;
+        }
+
+        @Override
+        public List<TwitchClip> clips(String broadcasterId, Instant from, Instant to) {
+            return List.of();
         }
     }
 

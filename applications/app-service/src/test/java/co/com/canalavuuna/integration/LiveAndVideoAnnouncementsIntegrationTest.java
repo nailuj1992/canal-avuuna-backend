@@ -9,6 +9,7 @@ import co.com.canalavuuna.model.discord.gateways.DiscordChannelRepository;
 import co.com.canalavuuna.model.discord.gateways.DiscordClient;
 import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchUser;
+import co.com.canalavuuna.model.twitch.clip.TwitchClip;
 import co.com.canalavuuna.model.twitch.gateways.TwitchClient;
 import co.com.canalavuuna.model.youtube.ChannelSnapshot;
 import co.com.canalavuuna.model.youtube.LiveStatus;
@@ -66,6 +67,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "app.youtube.announcements-enabled=false",
                 "app.youtube.sync-enabled=false",
                 "app.twitch.reconcile-initial-delay=PT1H",
+                "app.twitch.clips-sync-initial-delay=PT1H",
                 "app.twitch.announce-delay=PT0S",
                 "app.twitch.retry-delay=PT0.1S",
                 "spring.security.oauth2.client.registration.github.client-id=test-client-id",
@@ -99,6 +101,7 @@ class LiveAndVideoAnnouncementsIntegrationTest {
     static class Fakes {
         static final List<String> discord = Collections.synchronizedList(new ArrayList<>());
         static final List<String> twitch = Collections.synchronizedList(new ArrayList<>());
+        static final List<TwitchClip> clips = Collections.synchronizedList(new ArrayList<>());
         static final Map<String, UploadState> uploads = Collections.synchronizedMap(new LinkedHashMap<>());
         static volatile int discordFailures;
 
@@ -172,6 +175,12 @@ class LiveAndVideoAnnouncementsIntegrationTest {
                 public Optional<TwitchStream> currentStream(String broadcasterId) {
                     return Optional.of(new TwitchStream("st-1", "Jugando algo", "Hades II"));
                 }
+
+                @Override
+                public List<TwitchClip> clips(String broadcasterId, Instant from, Instant to) {
+                    return clips.stream().filter(c -> !c.createdAt().isBefore(from) && c.createdAt().isBefore(to))
+                            .toList();
+                }
             };
         }
 
@@ -232,6 +241,11 @@ class LiveAndVideoAnnouncementsIntegrationTest {
         jdbc.update("delete from discord.webhook");
         jdbc.update("delete from discord.message_template");
         jdbc.update("delete from twitch.subscription");
+        jdbc.update("delete from twitch.channel");
+        jdbc.update("delete from twitch.clip");
+        jdbc.update("delete from twitch.hidden_clip");
+        jdbc.update("delete from twitch.clip_sync");
+        Fakes.clips.clear();
         jdbc.update("delete from youtube.upload_announcement");
         Fakes.discord.clear();
         Fakes.twitch.clear();
@@ -300,6 +314,52 @@ class LiveAndVideoAnnouncementsIntegrationTest {
     }
 
     @Test
+    void twitchClipsAreSyncedListedAndCanBeHidden() throws Exception {
+        assertThat(get("/api/public/clips/info", null).body()).contains("\"channel\":null")
+                .contains("\"clipCount\":0");
+        assertThat(get("/api/admin/clips/status", null).statusCode()).isEqualTo(401);
+        assertThat(write("POST", "/api/admin/clips/sync").statusCode()).isEqualTo(409);
+
+        Fakes.clips.add(new TwitchClip("PopularClip-1", "El mejor", "fan_1", 900, 28.4,
+                Instant.parse("2024-05-01T10:00:00Z"), "https://static-cdn.jtvnw.net/a.jpg", false));
+        Fakes.clips.add(new TwitchClip("RecentClip-2", "El nuevo", "fan_2", 3, 12,
+                Instant.now().minus(Duration.ofHours(1)), null, false));
+        Fakes.clips.add(new TwitchClip("BadClip-3", "Mejor no", "troll", 50, 9,
+                Instant.parse("2025-01-01T10:00:00Z"), null, false));
+
+        // Conectar los directos tambien deja el canal para los clips; desconectarlos no lo quita.
+        assertThat(write("PUT", "/api/admin/twitch/Nailuj_").statusCode()).isEqualTo(200);
+        assertThat(write("DELETE", "/api/admin/twitch").statusCode()).isEqualTo(200);
+        HttpResponse<String> synced = write("POST", "/api/admin/clips/sync");
+        assertThat(synced.statusCode()).isEqualTo(200);
+        assertThat(synced.body()).contains("\"login\":\"nailuj_\"").contains("\"clipCount\":3")
+                .contains("\"lastError\":null");
+        assertThat(write("POST", "/api/admin/clips/sync").statusCode()).isEqualTo(429);
+
+        assertThat(get("/api/public/clips", null).body()).containsSubsequence("PopularClip-1", "BadClip-3",
+                "RecentClip-2");
+        assertThat(get("/api/public/clips?order=recent&size=1", null).body()).contains("RecentClip-2")
+                .doesNotContain("PopularClip-1").contains("\"hasMore\":true");
+
+        assertThat(write("PUT", "/api/admin/clips/BadClip-3/hidden", "{\"hidden\":true}").body())
+                .contains("\"hiddenCount\":1");
+        assertThat(write("PUT", "/api/admin/clips/Nope/hidden", "{\"hidden\":true}").statusCode()).isEqualTo(404);
+        assertThat(get("/api/public/clips", null).body()).doesNotContain("BadClip-3");
+        assertThat(get("/api/public/clips/info", null).body()).contains("\"clipCount\":2");
+        assertThat(get("/api/admin/clips", session).body()).contains("\"id\":\"BadClip-3\"")
+                .contains("\"hidden\":true");
+        assertThat(get("/sitemap.xml", null).body()).contains("/clips</loc>");
+
+        // Desconectar el canal quita los clips pero recuerda los ocultos.
+        assertThat(write("DELETE", "/api/admin/clips/channel").body()).contains("\"channel\":null");
+        assertThat(get("/api/public/clips", null).body()).contains("\"total\":0");
+        assertThat(jdbc.queryForList("select clip_id from twitch.hidden_clip", String.class))
+                .containsExactly("BadClip-3");
+        HttpResponse<String> reconnected = write("PUT", "/api/admin/clips/channel/nailuj_");
+        assertThat(reconnected.body()).contains("\"clipCount\":3").contains("\"hiddenCount\":1");
+    }
+
+    @Test
     void youtubeVideosShortsAndPremieresAreAnnouncedOnce() {
         connectDiscord(DiscordPurpose.YOUTUBE);
         Instant now = Instant.now();
@@ -357,11 +417,19 @@ class LiveAndVideoAnnouncementsIntegrationTest {
     }
 
     private HttpResponse<String> write(String method, String path) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(uri(path))
-                .method(method, HttpRequest.BodyPublishers.noBody())
+        return write(method, path, null);
+    }
+
+    private HttpResponse<String> write(String method, String path, String json) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri(path))
+                .method(method, json == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(json))
                 .header("Cookie", session)
-                .header("Origin", ORIGIN)
-                .build();
+                .header("Origin", ORIGIN);
+        if (json != null) {
+            builder.header("Content-Type", "application/json");
+        }
+        HttpRequest request = builder.build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 

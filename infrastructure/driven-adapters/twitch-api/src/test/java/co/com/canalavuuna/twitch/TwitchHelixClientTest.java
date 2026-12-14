@@ -2,6 +2,7 @@ package co.com.canalavuuna.twitch;
 
 import co.com.canalavuuna.model.twitch.TwitchStream;
 import co.com.canalavuuna.model.twitch.TwitchUser;
+import co.com.canalavuuna.model.twitch.clip.TwitchClip;
 import co.com.canalavuuna.model.twitch.exceptions.TwitchRequestFailedException;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -14,6 +15,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -96,6 +98,41 @@ class TwitchHelixClientTest {
         assertThat(requests.getFirst()).isEqualTo("POST /oauth2/token");
         assertThat(requests.get(1)).isEqualTo("GET /helix/users?login=nailuj_");
         assertThat(authorizations.get(1)).isEqualTo("Bearer tok1");
+    }
+
+    @Test
+    void clipsFollowThePaginationCursorAndDropInvalidOnes() {
+        reply("GET /helix/clips", 200, """
+                {"data":[{"id":"Funny-Clip_1","title":"Risas","creator_name":"fan","view_count":120,"duration":28.5,
+                "created_at":"2026-05-01T10:00:00Z","thumbnail_url":"https://static-cdn.jtvnw.net/clip-480x272.jpg"},
+                {"id":"../hack","title":"x","created_at":"2026-05-01T10:00:00Z"},
+                {"id":"NoDate","title":"x","created_at":""}],
+                "pagination":{"cursor":"page2"}}""");
+        reply("GET /helix/clips", 200, """
+                {"data":[{"id":"Second","title":"Otro","creator_name":"","view_count":3,"duration":10,
+                "created_at":"2026-05-02T10:00:00Z","thumbnail_url":"https://evil.example/x.jpg"}],
+                "pagination":{}}""");
+        Instant from = Instant.parse("2026-01-01T00:00:00Z");
+        Instant to = Instant.parse("2026-06-01T00:00:00Z");
+
+        List<TwitchClip> clips = client().clips("42", from, to);
+
+        assertThat(clips).containsExactly(
+                new TwitchClip("Funny-Clip_1", "Risas", "fan", 120, 28.5, Instant.parse("2026-05-01T10:00:00Z"),
+                        "https://static-cdn.jtvnw.net/clip-480x272.jpg", false),
+                new TwitchClip("Second", "Otro", null, 3, 10, Instant.parse("2026-05-02T10:00:00Z"), null, false));
+        assertThat(requests.get(1)).isEqualTo("GET /helix/clips?broadcaster_id=42&first=100"
+                + "&started_at=2026-01-01T00%3A00%3A00Z&ended_at=2026-06-01T00%3A00%3A00Z");
+        assertThat(requests.get(2)).endsWith("&after=page2");
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void onlyHttpsTwitchThumbnailsAreKept() {
+        assertThat(TwitchHelixClient.twitchImage("https://clips-media-assets2.twitch.tv/a.jpg")).isNotNull();
+        assertThat(TwitchHelixClient.twitchImage("http://static-cdn.jtvnw.net/a.jpg")).isNull();
+        assertThat(TwitchHelixClient.twitchImage("https://static-cdn.jtvnw.net.evil.example/a.jpg")).isNull();
+        assertThat(TwitchHelixClient.twitchImage("no es url")).isNull();
     }
 
     @Test

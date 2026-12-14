@@ -83,6 +83,7 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `discord` | `webhook` (one per purpose), `message_template`; `channel` is the pre-V9 table, kept only for the previous deploy (drop it in a later migration) | V8–V9 |
 | `youtube` (announcements) | `upload_announcement` | V9 |
 | `twitch` | `subscription` (EventSub, one row) | V9 |
+| `twitch` (clips) | `channel` (one row), `clip`, `hidden_clip`, `clip_sync` (one row) | V10 |
 
 Add each new schema to `spring.flyway.schemas` in `application.yaml`. Qualify every object in a migration with its
 schema. Entities declare their schema in
@@ -194,6 +195,15 @@ Steps and variables are in the README.
   Discord fails. `TwitchLiveConfig` reconciles hourly and at startup (recreates a missing or revoked subscription).
   The subscription secret, like the webhook token, never appears in API responses, logs, exception messages or
   backups.
+- Twitch clips: `SyncTwitchClipsUseCase` (job `TwitchClipsConfig`, every `app.twitch.clips-sync-interval`, 3 h; manual
+  sync and channel connect run it in the request) asks `TwitchClient.clips` for every `WINDOW` (120 days) since
+  `CLIPS_EPOCH` (Helix sorts clips by views, so date windows are the only way to get them all) and replaces
+  `twitch.clip` in one transaction. A Twitch failure leaves the stored clips untouched and is recorded in
+  `twitch.clip_sync`. The channel lives in `twitch.channel`, independent of the live subscription (connecting the live
+  announcements fills it only when empty; disconnecting them keeps it). Hidden clips are a separate table keyed by
+  clip id, so they survive a clip disappearing and coming back; public endpoints never return them.
+  `TwitchHelixClient` keeps only valid clip ids and https thumbnails from `static-cdn.jtvnw.net` or
+  `clips-media-assets2.twitch.tv` (the front CSP allows exactly those).
 - Channels are connected from the panel (`AdminDiscordController`, `ManageDiscordChannelUseCase`):
   `GET /connect?purpose=` stores a random `state` (suffixed with `.PURPOSE`) in an HttpOnly cookie (`ca_discord_state`,
   path = callback) and redirects to Discord OAuth2 with scope `webhook.incoming` (Discord asks for server and channel;
@@ -209,7 +219,7 @@ Steps and variables are in the README.
 - Backups: `BackupSiteUseCase` + `SnapshotEncoder` (`JsonSnapshotEncoder`) + `BackupStorage` (`SupabaseBackupStorage`,
   PRIVATE bucket). Names are server-generated (`backup-yyyyMMddTHHmmssZ.json`) and validated before any read: never
   accept a free path. `BackupConfig` schedules it. Keep the JSON format stable; bump `SiteSnapshot.FORMAT_VERSION` if
-  it changes.
+  it changes in a non-additive way (a new top-level array, like `hiddenClips`, keeps v1).
 - Export: `ExportStoryUseCase` → `StoryMarkdownExport`/`TiptapMarkdown` (api-rest). If the editor gains a node, add it
   to `TiptapDocument`, `TiptapMarkdown` and `ChapterPreview`.
 - `/share/**` and `/sitemap.xml` are public GETs (SecurityConfig). Every value in the share HTML is HTML-escaped.

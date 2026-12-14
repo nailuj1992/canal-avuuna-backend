@@ -20,7 +20,7 @@ class JsonSnapshotEncoderTest {
                 .content("{\"type\":\"doc\",\"content\":[]}").version(1)
                 .createdAt(Instant.EPOCH).updatedAt(Instant.EPOCH).build();
         SiteSnapshot snapshot = new SiteSnapshot(Instant.parse("2026-12-11T08:00:00Z"), List.of(), List.of(),
-                List.of(), List.of(chapter), List.of());
+                List.of(), List.of(chapter), List.of(), List.of("FunnyClip-abc"));
 
         JsonNode root = JsonMapper.builder().build().readTree(new JsonSnapshotEncoder().encode(snapshot));
 
@@ -28,5 +28,6 @@ class JsonSnapshotEncoderTest {
         assertThat(root.path("formatVersion").asInt()).isEqualTo(1);
         assertThat(root.path("chapters").get(0).path("content").path("type").asString()).isEqualTo("doc");
         assertThat(root.path("chapters").get(0).path("publishAt").isNull()).isTrue();
+        assertThat(root.path("hiddenClips").get(0).asString()).isEqualTo("FunnyClip-abc");
     }
 }

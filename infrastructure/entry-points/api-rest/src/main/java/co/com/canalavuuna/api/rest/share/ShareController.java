@@ -86,6 +86,7 @@ public class ShareController {
                 + "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
         url(xml, front.base() + "/", null);
         url(xml, front.base() + "/videos", null);
+        url(xml, front.base() + "/clips", null);
         url(xml, front.base() + "/relatos", null);
         for (StoryWithBooks story : read.index()) {
             String storyUrl = front.base() + "/relatos/" + story.story().getSlug();

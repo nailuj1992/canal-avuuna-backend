@@ -17,7 +17,9 @@ import co.com.canalavuuna.model.story.Story;
 import co.com.canalavuuna.model.story.StoryDraft;
 import co.com.canalavuuna.model.story.StoryExport;
 import co.com.canalavuuna.model.story.exceptions.StoryNotFoundException;
+import co.com.canalavuuna.model.twitch.gateways.TwitchClipRepository;
 import co.com.canalavuuna.usecase.backup.BackupSiteUseCase;
+import co.com.canalavuuna.usecase.discord.Stubs;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -53,7 +55,9 @@ class BackupAndExportUseCaseTest {
 
     private BackupSiteUseCase backups(FakeBackups s) {
         return new BackupSiteUseCase(new NoLinks(), store.storyRepository, store.bookRepository,
-                store.chapterRepository, new NoImages(), snapshot -> {
+                store.chapterRepository, new NoImages(),
+                Stubs.stub(TwitchClipRepository.class, Map.of(
+                        "hiddenIds", args -> List.of("HiddenClip"))), snapshot -> {
                     encoded.add(snapshot);
                     return "{}".getBytes(StandardCharsets.UTF_8);
                 }, s, clock);
@@ -86,6 +90,7 @@ class BackupAndExportUseCaseTest {
 
         assertThat(snapshot.stories()).hasSize(1);
         assertThat(snapshot.books()).hasSize(1);
+        assertThat(snapshot.hiddenClips()).containsExactly("HiddenClip");
         assertThat(snapshot.chapters()).singleElement().satisfies(c -> assertThat(c.getContent()).isEqualTo(TEXT));
     }
 

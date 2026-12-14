@@ -73,6 +73,9 @@ public class JsonSnapshotEncoder implements SnapshotEncoder {
                     .put("contentType", i.contentType()).put("sizeBytes", i.sizeBytes())
                     .put("createdAt", text(i.createdAt()));
         }
+        // Clips de Twitch ocultos en el panel (twitch.hidden_clip): lo demas de los clips se recupera sincronizando.
+        ArrayNode hiddenClips = root.putArray("hiddenClips");
+        snapshot.hiddenClips().forEach(hiddenClips::add);
         return json.writeValueAsString(root).getBytes(StandardCharsets.UTF_8);
     }
 
