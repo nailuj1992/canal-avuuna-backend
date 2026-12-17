@@ -235,6 +235,20 @@ aplicación de Twitch que los directos (`TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECR
 - Cualquier espectador puede crear un clip: desde el panel se puede **ocultar** cada uno. Los ocultos se guardan aparte
   (`twitch.hidden_clip`), así que siguen ocultos aunque el clip desaparezca y vuelva, y entran en los respaldos.
 
+## Sincronización con un manuscrito
+
+Desde el panel (Relatos → «Sincronizar con documento», o «Importar documento» para un relato nuevo) se sube el
+manuscrito completo en `.docx`. El navegador lo lee y lo envía por partes; el back lo valida de nuevo, detecta
+prólogo, libros, capítulos y epílogo, y lo compara con el sitio. El administrador revisa cada capítulo (nuevo,
+modificado, sin cambios, ausente o conflicto), compara el texto lado a lado, resuelve los conflictos y aplica.
+
+- **Nunca** se borra nada, ni se publica, ni se cambian fechas de publicación, anuncios u orden. Los capítulos nuevos
+  quedan en borrador al final de su libro; los ausentes solo se informan.
+- Si el relato cambia entre el análisis y la aplicación (otra edición, un capítulo nuevo, un reordenamiento o una
+  publicación), no se aplica nada (409) y hay que volver a analizar.
+- Límites y umbrales en `application.yaml` (`app.sync.*`). Lo subido se borra al aplicar, al cancelar o al vencer la
+  sesión.
+
 ## Respaldos
 
 - Formato `avuuna-backup` v1 (JSON legible): enlaces, relatos, libros, capítulos con su texto (Tiptap como JSON, también
