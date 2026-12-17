@@ -285,4 +285,28 @@ class StructureDetectorTest {
         assertThat(titles(outline.sections().getFirst())).doesNotContain("Llovía.", "—No vuelvas —dijo ella");
         assertThat(outline.sections().getFirst().chapters()).allMatch(c -> texts.get(c.key()).size() == 5);
     }
+
+    private void exported(String text, String style, Integer outline, double size) {
+        blocks.add(new ManuscriptBlock(blocks.size(), BlockType.PARAGRAPH, List.of(ManuscriptRun.plain(text)), style,
+                style, outline, null, size, false, false, null, null, null, null, null, List.of()));
+    }
+
+    @Test
+    void aPlainSubtitleAfterAStyledHeadingIsItsTitle() {
+        // Como sale de Google Docs: estilos con nivel de esquema, sin alinear, y el subtitulo en "Normal".
+        exported("Mi saga, el comienzo", "Title", null, 2.36);
+        exported("PRÓLOGO", "heading 1", 0, 1.27);
+        exported("El eco de un juramento", "Normal", null, 1.0);
+        body(6);
+        exported("LIBRO I — LAS RUINAS DEL NORTE", "heading 1", 0, 1.27);
+        exported("CAPÍTULO I - Una hija del norte", "heading 2", 1, 1.18);
+        body(4);
+
+        DetectedOutline outline = detect(List.of());
+
+        DetectedSection prologue = outline.sections().getFirst();
+        assertThat(prologue.title()).isEqualTo("El eco de un juramento");
+        assertThat(titles(prologue)).containsExactly("El eco de un juramento");
+        assertThat(texts.get(prologue.chapters().getFirst().key())).hasSize(6);
+    }
 }
