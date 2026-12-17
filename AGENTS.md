@@ -250,8 +250,11 @@ CONFLICT the admin resolves).
   `SYN-0419` and nothing changes. New chapters are drafts appended at the end of their book.
 - Sessions expire 48 h after the last activity (`SyncSession.TIME_TO_LIVE`) and are purged hourly (`app.sync.purge-cron`); at most
   `max-open-sessions` open at once (429).
-- Out of scope for now: PDF (next PR), reordering, history/markers. Known separate task: the single-chapter PUT and
-  publication endpoints save the whole entity and could overwrite concurrent publication data.
+- Formats: the back only sees manuscript blocks, so DOCX and PDF differ only in the browser extractor (`format` and
+  `extractorVersion` are stored with the session). PDF: `pdf-layout.ts` rebuilds paragraphs from line geometry,
+  takes heading levels from the PDF outline and sizes, and drops repeated headers/footers; `page` is validated
+  against `ManuscriptLimits.maxPages` (`app.sync.limits.max-pages`).
+- Out of scope for now: reordering, history/markers (next PR).
 
 ## Phase 6 (polish)
 
