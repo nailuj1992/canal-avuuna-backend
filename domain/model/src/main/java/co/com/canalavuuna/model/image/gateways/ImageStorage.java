@@ -10,4 +10,10 @@ public interface ImageStorage {
 
     /** Guarda el archivo y devuelve su URL publica. */
     String store(String path, byte[] content, String contentType);
+
+    /**
+     * Como {@link #store} para rutas que dependen del contenido (su huella): si el archivo ya existe es el mismo, asi
+     * que no es un error. Nunca reemplaza ni borra nada.
+     */
+    String storeIfAbsent(String path, byte[] content, String contentType);
 }

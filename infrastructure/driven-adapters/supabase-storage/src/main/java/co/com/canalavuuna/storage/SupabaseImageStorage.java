@@ -60,6 +60,27 @@ public class SupabaseImageStorage implements ImageStorage {
         return publicUrlPrefix() + path;
     }
 
+    @Override
+    public String storeIfAbsent(String path, byte[] content, String contentType) {
+        HttpResponse<String> response = upload(path, content, contentType);
+        if (isMissingBucket(response)) {
+            createBucket();
+            response = upload(path, content, contentType);
+        }
+        // La ruta depende del contenido (su huella): si ya existe, es el mismo archivo. Nunca se reemplaza.
+        if (response.statusCode() / 100 != 2 && !isDuplicate(response)) {
+            throw new ImageUploadFailedException("upload " + describe(response), null);
+        }
+        return publicUrlPrefix() + path;
+    }
+
+    /** Supabase responde 409, o 400 con "Duplicate"/"already exists", si el archivo ya existe (sin upsert). */
+    static boolean isDuplicate(HttpResponse<String> response) {
+        String body = response.body() == null ? "" : response.body();
+        return response.statusCode() == 409 || ((response.statusCode() == 400)
+                && (body.contains("Duplicate") || body.contains("already exists") || body.contains("\"409\"")));
+    }
+
     private HttpResponse<String> upload(String path, byte[] content, String contentType) {
         HttpRequest request = authorized(URI.create(properties.supabaseUrl() + "/storage/v1/object/"
                 + properties.bucket() + "/" + path))

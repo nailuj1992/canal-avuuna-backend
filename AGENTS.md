@@ -54,6 +54,7 @@ infrastructure/driven-adapters/youtube-api        :youtube-api     — YouTube D
 infrastructure/driven-adapters/supabase-storage   :supabase-storage — chapter images and backups (Supabase Storage)
 infrastructure/driven-adapters/discord-webhook    :discord-webhook — Discord API: OAuth2 webhook connection, messages
 infrastructure/driven-adapters/twitch-api         :twitch-api      — Twitch Helix (app token) + EventSub subscriptions
+infrastructure/driven-adapters/rich-text          :rich-text       — manuscript blocks → Tiptap JSON, canonical form for comparisons
 ```
 
 The daily YouTube sync is scheduled in app-service (`config/YoutubeSyncConfig`, `@Scheduled`, cron
@@ -84,6 +85,7 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `youtube` (announcements) | `upload_announcement` | V9 |
 | `twitch` | `subscription` (EventSub, one row) | V9 |
 | `twitch` (clips) | `channel` (one row), `clip`, `hidden_clip`, `clip_sync` (one row) | V10 |
+| `sync` | `session`, `block_chunk`, `image` (staged bytes), `chapter_draft` — manuscript sync, purged after apply/cancel/expiry; plus `stories.story.revision` (+ triggers) and `stories.image.sha256` | V12 |
 
 Add each new schema to `spring.flyway.schemas` in `application.yaml`. Qualify every object in a migration with its
 schema. Entities declare their schema in
@@ -221,6 +223,35 @@ Steps and variables are in the README.
   `FRONTEND_URL/admin/discord?connected=<PURPOSE>|error=<fixed code>`. Other endpoints: `POST /test/{kind}`,
   `DELETE /{purpose}`, `GET /messages`, `PUT /messages/{kind}`, `DELETE /messages/{kind}/text` (back to the default
   text, keeps the mention). `DiscordChannel` validates id/token before they go into a URL.
+
+## Manuscript sync (book synchronization)
+
+The admin uploads a whole saga as a document and the site is updated from it. **Principles (do not change):** never
+delete anything, never touch publication (`publish_at`), announcements (`announced_at`) or order of existing
+chapters; a low similarity never overwrites or creates silently when there is a reasonable candidate (it becomes a
+CONFLICT the admin resolves).
+
+- Flow (`/api/admin/sync`): the browser extracts the document into **manuscript blocks** (`model/sync/ManuscriptBlock`)
+  and sends them in chunks (`PUT /sessions/{id}/chunks/{n}`, in order, idempotent) plus images
+  (`PUT /sessions/{id}/images/{sha256}`, octet-stream). The back re-validates everything (`ManuscriptLimits.check`,
+  image format by magic bytes, its own SHA-256 must match the path) and never trusts the browser.
+  `SyncRequestLimitFilter` caps request bodies (4 MB JSON, 5 MB + 1 KB images).
+- `POST /analyze` runs `StructureDetector` (prologue / Libro N — title / Capítulo N — title / epilogue, styles,
+  outline levels, sizes, page breaks, admin overrides for doubtful headings), renders each chapter with
+  `RichTextCodec` and compares with the site (`SyncComparer` → `Reconciler`): NEW / MODIFIED / UNCHANGED / ABSENT /
+  CONFLICT, with candidates and reasons. Thresholds are configurable (`app.sync.matching.*`, `app.sync.detection.*`).
+- `PATCH /decisions` (include, matchTo = UUID or `NEW`, updateSlug) re-compares against the current DB. Excluded items
+  carry the INFO notice `EXCLUDED_BY_ADMIN`.
+- `POST /apply` (`ApplyManuscriptSyncUseCase` + `SyncPlanWriterAdapter`): checks the story `revision` captured at
+  analysis (any book/chapter create, edit, reorder or publication bumps it via triggers), then that conflicts are
+  resolved; images are uploaded content-addressed (`chapters/sync/<sha>.<ext>`, `storeIfAbsent`, deduplicated by
+  `stories.image.sha256`) outside the transaction; then one transaction locks the story row (`FOR NO KEY UPDATE`),
+  re-checks the revision and applies conditional updates (`version`, book `updated_at`). Any mismatch → 409
+  `SYN-0419` and nothing changes. New chapters are drafts appended at the end of their book.
+- Sessions expire 48 h after the last activity (`SyncSession.TIME_TO_LIVE`) and are purged hourly (`app.sync.purge-cron`); at most
+  `max-open-sessions` open at once (429).
+- Out of scope for now: PDF (next PR), reordering, history/markers. Known separate task: the single-chapter PUT and
+  publication endpoints save the whole entity and could overwrite concurrent publication data.
 
 ## Phase 6 (polish)
 

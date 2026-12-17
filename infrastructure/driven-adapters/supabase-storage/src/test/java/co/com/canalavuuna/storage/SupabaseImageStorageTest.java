@@ -101,6 +101,19 @@ class SupabaseImageStorageTest {
     }
 
     @Test
+    void storeIfAbsentAcceptsAnExistingFileButNotOtherErrors() {
+        bucketExists.set(true);
+        uploadStatus = 400;
+        String url = storage(KEY).storeIfAbsent("chapters/sync/abc.png", new byte[]{1}, "image/png");
+        assertThat(url).endsWith("/story-images/chapters/sync/abc.png");
+        assertThat(requests.getFirst()).contains("POST /storage/v1/object/story-images/chapters/sync/abc.png");
+
+        uploadStatus = 500;
+        assertThatThrownBy(() -> storage(KEY).storeIfAbsent("chapters/sync/abc.png", new byte[]{1}, "image/png"))
+                .isInstanceOf(ImageUploadFailedException.class);
+    }
+
+    @Test
     void notConfiguredWithoutUrlOrKey() {
         SupabaseImageStorage none = new SupabaseImageStorage(new SupabaseStorageProperties(null, null, null, null, null));
         assertThat(none.isConfigured()).isFalse();
