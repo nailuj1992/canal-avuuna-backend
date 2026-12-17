@@ -12,6 +12,7 @@ import co.com.canalavuuna.model.sync.DetectedChapter;
 import co.com.canalavuuna.model.sync.DetectedOutline;
 import co.com.canalavuuna.model.sync.DetectedSection;
 import co.com.canalavuuna.model.sync.NoticeLevel;
+import co.com.canalavuuna.model.sync.OrderChange;
 import co.com.canalavuuna.model.sync.SyncAnalysis;
 import co.com.canalavuuna.model.sync.SyncDecision;
 import co.com.canalavuuna.model.sync.SyncNotice;
@@ -70,12 +71,13 @@ public final class SyncComparer {
         Map<String, SyncDecision> byKey = new HashMap<>();
         decisions.forEach(d -> byKey.put(d.itemKey(), d));
         Reconciler.Result result = reconciler.reconcile(doc, web, byKey);
+        List<OrderChange> reorder = OrderProposer.propose(doc, web, result.items());
         List<SyncNotice> notices = new ArrayList<>(outline.notices());
-        if (result.orderDiffers()) {
+        if (!reorder.isEmpty()) {
             notices.add(SyncNotice.info("ORDER_DIFFERS", null));
         }
         return new SyncAnalysis(storyId, revision, outline, result.items(),
-                SyncSummary.of(outline, result.items()), result.orderDiffers(), notices, now);
+                SyncSummary.of(outline, result.items()), !reorder.isEmpty(), notices, now, reorder);
     }
 
     static boolean hasErrors(DetectedOutline outline) {

@@ -243,8 +243,17 @@ seleccionable, no escaneado). El navegador lo lee y lo envía por partes; el bac
 prólogo, libros, capítulos y epílogo, y lo compara con el sitio. El administrador revisa cada capítulo (nuevo,
 modificado, sin cambios, ausente o conflicto), compara el texto lado a lado, resuelve los conflictos y aplica.
 
-- **Nunca** se borra nada, ni se publica, ni se cambian fechas de publicación, anuncios u orden. Los capítulos nuevos
+- **Nunca** se borra nada, ni se publica, ni se cambian fechas de publicación o anuncios. Los capítulos nuevos
   quedan en borrador al final de su libro; los ausentes solo se informan.
+- **Orden:** si el orden del documento no coincide con el del sitio, la revisión muestra el orden actual y el
+  propuesto. Solo se reorganiza si el administrador lo acepta expresamente (desactivado por defecto); entonces los
+  capítulos nuevos también van en su lugar del documento. Lo que el documento no trae, o se excluyó, no se mueve; los
+  capítulos no cambian de libro y el prólogo y el epílogo no se mueven.
+- **Historial e informes:** cada sincronización aplicada queda en el historial del relato con su informe, que se
+  puede descargar (CSV).
+- **Marcadores:** después de aplicar, el panel puede descargar una copia del `.docx` con un marcador invisible de
+  Word en el título de cada capítulo (`ca-<id>`). Con esa copia, las próximas sincronizaciones reconocen cada capítulo
+  aunque cambie su título o su texto. El archivo no sale del navegador.
 - Si el relato cambia entre el análisis y la aplicación (otra edición, un capítulo nuevo, un reordenamiento o una
   publicación), no se aplica nada (409) y hay que volver a analizar.
 - En un PDF, los párrafos se reconstruyen por la posición de las líneas, los encabezados se reconocen por el índice

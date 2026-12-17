@@ -65,7 +65,7 @@ public final class Reconciler {
                              TextFingerprint fingerprint) {
     }
 
-    public record Result(List<SyncItem> items, boolean orderDiffers) {
+    public record Result(List<SyncItem> items) {
     }
 
     private static final double SURE_TITLE = 0.8;
@@ -100,7 +100,6 @@ public final class Reconciler {
         List<SyncItem> items = new ArrayList<>();
         Set<UUID> matchedBooks = new HashSet<>();
         Set<UUID> matchedChapters = new HashSet<>();
-        boolean orderDiffers = false;
         for (DocBook section : doc) {
             BookMatch match = books.get(section.key());
             SyncItem bookItem = bookItem(section, match, webBooks, decisions.get(section.key()));
@@ -111,7 +110,6 @@ public final class Reconciler {
             ChapterResult chapters = matchChapters(section, match, bookItem, web, webChapters, decisions);
             items.addAll(chapters.items);
             matchedChapters.addAll(chapters.matched);
-            orderDiffers |= chapters.orderDiffers;
         }
         for (WebBook book : web) {
             boolean bookMatched = matchedBooks.contains(book.id());
@@ -122,7 +120,7 @@ public final class Reconciler {
             book.chapters().stream().filter(c -> !matchedChapters.contains(c.id()))
                     .forEach(c -> items.add(absentChapter(c, book, parentKey)));
         }
-        return new Result(items, orderDiffers);
+        return new Result(items);
     }
 
     /** Libro de la web que no esta en el documento (no se toca). */
@@ -341,7 +339,6 @@ public final class Reconciler {
     private static final class ChapterResult {
         final List<SyncItem> items = new ArrayList<>();
         final Set<UUID> matched = new HashSet<>();
-        boolean orderDiffers;
     }
 
     /**
@@ -381,7 +378,6 @@ public final class Reconciler {
         final Set<String> conflicts = new HashSet<>();
         final List<Pair> pairs = new ArrayList<>();
         final ChapterResult result = new ChapterResult();
-        int lastMatchedNumber;
 
         ChapterMatcher(DocBook section, WebBook book, SyncItem bookItem, List<WebBook> web,
                        Map<String, SyncDecision> decisions) {
@@ -558,10 +554,6 @@ public final class Reconciler {
             }
             if (target != null) {
                 result.matched.add(target.id());
-                if (target.number() < lastMatchedNumber) {
-                    result.orderDiffers = true;
-                }
-                lastMatchedNumber = Math.max(lastMatchedNumber, target.number());
                 return matchedItem(chapter, section, target, include, updateSlug, chapterCandidates, notices);
             }
             return newChapterItem(chapter, include, chapterCandidates, notices);
@@ -581,7 +573,7 @@ public final class Reconciler {
                 notices.add(SyncNotice.warning("EMPTY_CHAPTER", null));
             }
             if (book != null) {
-                // Los nuevos van al final del libro: el orden del documento no se aplica en esta version.
+                // Los nuevos van al final del libro, salvo que el administrador acepte el orden del documento.
                 notices.add(SyncNotice.info("APPENDED_AT_END", null));
             }
             boolean parentOk = bookItem.status() != ItemStatus.NEW || bookItem.included();

@@ -88,7 +88,6 @@ class ReconcilerTest {
 
         assertThat(result.items()).extracting(SyncItem::status).containsOnly(ItemStatus.UNCHANGED);
         assertThat(result.items()).noneMatch(SyncItem::included);
-        assertThat(result.orderDiffers()).isFalse();
     }
 
     @Test
@@ -161,7 +160,6 @@ class ReconcilerTest {
         assertThat(created.status()).isEqualTo(ItemStatus.NEW);
         assertThat(created.included()).isTrue();
         assertThat(has(created, "APPENDED_AT_END")).isTrue();
-        assertThat(result.orderDiffers()).isFalse();
     }
 
     @Test
