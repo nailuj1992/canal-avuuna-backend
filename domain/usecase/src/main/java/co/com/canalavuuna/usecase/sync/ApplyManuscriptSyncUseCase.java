@@ -39,7 +39,8 @@ import java.util.stream.Collectors;
 /**
  * Aplica una sincronizacion analizada. Solo crea libros y capitulos (los capitulos, como borradores, al final de su
  * libro), cambia titulos de libros y titulo, texto y (si se pidio) URL de capitulos. Nunca borra nada ni toca la
- * publicacion, los anuncios o el orden de lo que ya existe.
+ * publicacion o los anuncios. El orden de lo que ya existe solo cambia si el administrador acepto el orden del
+ * documento; entonces lo nuevo tambien va en su lugar del documento en vez de al final.
  *
  * <p>Primero sube las imagenes que falten (fuera de la transaccion: si algo falla despues quedan subidas, sin uso,
  * y se reutilizan al reintentar). Despues escribe los cambios en una sola transaccion con el relato bloqueado: si algo cambio
@@ -93,20 +94,34 @@ public class ApplyManuscriptSyncUseCase {
         if (storyId == null) {
             storyId = ids.newId();
         }
-        BookPlan books = planBooks(analysis, newStory == null ? comparer.books(storyId) : List.of());
+        List<Book> storyBooks = newStory == null ? comparer.books(storyId) : List.of();
+        BookPlan books = planBooks(analysis, storyBooks);
         ChapterPlanner chapters = new ChapterPlanner(books.ids());
         included.stream().filter(item -> item.kind() == ItemKind.CHAPTER)
                 .forEach(item -> chapters.add(item, drafts.get(item.key())));
 
-        SyncPlan plan = new SyncPlan(storyId, newStory, analysis.baseRevision(), books.created(), books.renamed(),
-                chapters.created, chapters.updated, now);
+        Map<String, UUID> createdIds = new HashMap<>(chapters.createdIds);
+        Set<UUID> newBookIds = books.created().stream().map(SyncPlan.BookCreation::id).collect(Collectors.toSet());
+        books.ids().forEach((key, id) -> {
+            if (newBookIds.contains(id)) {
+                createdIds.put(key, id);
+            }
+        });
+        ReorderPlanner order = new ReorderPlanner(createdIds, books.created(), chapters.created,
+                chapters::summaries);
+        if (session.isApplyOrder()) {
+            order.apply(analysis.reorder(), storyId, storyBooks);
+        }
+        SyncPlan plan = new SyncPlan(storyId, newStory, analysis.baseRevision(), order.books(), books.renamed(),
+                order.chapters(), chapters.updated, order.moves(), now);
         if (plan.isEmpty()) {
             throw SyncException.unresolved("there is nothing to apply");
         }
         int uploaded = uploadImages(sessionId, chapters.usedImages, now);
         writer.apply(plan);
 
-        SyncReport report = report(storyId, newStory != null, analysis, plan, decisions, uploaded, now);
+        Outcome outcome = new Outcome(storyId, newStory != null, plan, createdIds, order.movedIds(), uploaded, now);
+        SyncReport report = report(analysis, decisions, outcome);
         sessions.saveReport(sessionId, report);
         session.markApplied(now);
         sessions.save(session);
@@ -165,6 +180,7 @@ public class ApplyManuscriptSyncUseCase {
         final List<SyncPlan.ChapterCreation> created = new ArrayList<>();
         final List<SyncPlan.ChapterUpdate> updated = new ArrayList<>();
         final Set<String> usedImages = new HashSet<>();
+        final Map<String, UUID> createdIds = new HashMap<>();
 
         ChapterPlanner(Map<String, UUID> bookIds) {
             this.bookIds = bookIds;
@@ -197,7 +213,9 @@ public class ApplyManuscriptSyncUseCase {
             int position = nextPosition.computeIfAbsent(bookId, id -> summaries(id).stream()
                     .mapToInt(ChapterSummary::position).max().orElse(-1) + 1);
             nextPosition.put(bookId, position + 1);
-            created.add(new SyncPlan.ChapterCreation(ids.newId(), bookId, draft.title(), slug, draft.content(),
+            UUID id = ids.newId();
+            createdIds.put(item.key(), id);
+            created.add(new SyncPlan.ChapterCreation(id, bookId, draft.title(), slug, draft.content(),
                     draft.wordCount(), position));
         }
 
@@ -217,7 +235,7 @@ public class ApplyManuscriptSyncUseCase {
                     draft.content(), draft.wordCount()));
         }
 
-        private List<ChapterSummary> summaries(UUID bookId) {
+        List<ChapterSummary> summaries(UUID bookId) {
             return bookChapters.computeIfAbsent(bookId, comparer::chapterSummaries);
         }
 
@@ -276,33 +294,54 @@ public class ApplyManuscriptSyncUseCase {
         return pending.size();
     }
 
-    private static SyncReport report(UUID storyId, boolean storyCreated, SyncAnalysis analysis, SyncPlan plan,
-                                     Map<String, SyncDecision> decisions, int uploaded, Instant now) {
+    /** Lo que se escribio, para el informe. */
+    private record Outcome(UUID storyId, boolean storyCreated, SyncPlan plan, Map<String, UUID> createdIds,
+                           Set<UUID> moved, int uploaded, Instant now) {
+    }
+
+    private static SyncReport report(SyncAnalysis analysis, Map<String, SyncDecision> decisions, Outcome outcome) {
+        Map<String, Integer> headings = new HashMap<>();
+        analysis.outline().sections().forEach(section -> section.chapters().stream()
+                .filter(c -> c.headingSeq() != null).forEach(c -> headings.put(c.key(), c.headingSeq())));
         List<ReportLine> lines = new ArrayList<>();
         int unchanged = 0;
         int excluded = 0;
         int absent = 0;
         for (SyncItem item : analysis.items()) {
-            String action;
-            if (item.status() == ItemStatus.ABSENT) {
-                action = "ABSENT";
-                absent++;
-            } else if (item.status() == ItemStatus.UNCHANGED) {
-                action = "UNCHANGED";
-                unchanged++;
-            } else if (!item.included()) {
-                action = "EXCLUDED";
-                excluded++;
-            } else if (item.status() == ItemStatus.NEW) {
-                action = "CREATED";
-            } else {
-                action = item.kind() == ItemKind.BOOK ? "RENAMED" : "UPDATED";
+            String action = action(item);
+            switch (action) {
+                case "ABSENT" -> absent++;
+                case "UNCHANGED" -> unchanged++;
+                case "EXCLUDED" -> excluded++;
+                default -> {
+                    // Creado, actualizado o renombrado: lo cuenta el plan.
+                }
             }
+            UUID target = item.targetId() != null ? item.targetId() : outcome.createdIds().get(item.key());
             String detail = decisions.containsKey(item.key()) ? "ADMIN_DECISION" : null;
-            lines.add(new ReportLine(item.key(), item.kind(), action, item.title(), item.targetId(), detail));
+            lines.add(new ReportLine(item.key(), item.kind(), action, item.title(), target, detail,
+                    target != null && outcome.moved().contains(target), headings.get(item.key())));
         }
-        return new SyncReport(storyId, storyCreated, plan.newBooks().size(), plan.renamedBooks().size(),
-                plan.newChapters().size(), plan.updatedChapters().size(), unchanged, excluded, absent, uploaded, lines,
-                now);
+        SyncPlan plan = outcome.plan();
+        return new SyncReport(outcome.storyId(), outcome.storyCreated(), plan.newBooks().size(),
+                plan.renamedBooks().size(), plan.newChapters().size(), plan.updatedChapters().size(), unchanged,
+                excluded, absent, outcome.uploaded(), lines, outcome.now(), plan.moves().books().size(),
+                plan.moves().chapters().size());
+    }
+
+    private static String action(SyncItem item) {
+        if (item.status() == ItemStatus.ABSENT) {
+            return "ABSENT";
+        }
+        if (item.status() == ItemStatus.UNCHANGED) {
+            return "UNCHANGED";
+        }
+        if (!item.included()) {
+            return "EXCLUDED";
+        }
+        if (item.status() == ItemStatus.NEW) {
+            return "CREATED";
+        }
+        return item.kind() == ItemKind.BOOK ? "RENAMED" : "UPDATED";
     }
 }

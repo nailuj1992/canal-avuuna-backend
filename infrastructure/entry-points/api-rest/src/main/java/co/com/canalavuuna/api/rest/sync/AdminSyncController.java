@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -66,17 +67,23 @@ public class AdminSyncController {
     public record AnalyzeRequest(List<StructureOverride> overrides) {
     }
 
-    public record DecisionsRequest(List<SyncDecision> decisions) {
+    /**
+     * @param applyDocumentOrder aceptar o rechazar el orden del documento (null = sin cambio)
+     */
+    public record DecisionsRequest(List<SyncDecision> decisions, Boolean applyDocumentOrder) {
     }
 
     public record SessionResponse(UUID id, UUID storyId, String newStoryTitle, String fileName, SourceKind format,
-                                  long fileSize, String status, int blockCount, int nextChunk, int imageCount,
-                                  long imageBytes, Instant createdAt, Instant updatedAt, Instant expiresAt) {
+                                  long fileSize, String fileSha256, String extractorVersion, String status,
+                                  int blockCount, int nextChunk, int imageCount, long imageBytes,
+                                  boolean applyDocumentOrder, Instant createdAt, Instant updatedAt,
+                                  Instant expiresAt) {
         static SessionResponse from(SyncSession s) {
-            return new SessionResponse(s.getId(), s.getStoryId(), s.getNewStoryTitle(), s.getSource().name(),
-                    s.getSource().kind(), s.getSource().size(), s.getStatus().name(), s.getBlockCount(),
-                    s.getNextChunk(), s.getImageCount(), s.getImageBytes(), s.getCreatedAt(), s.getUpdatedAt(),
-                    s.getExpiresAt());
+            SyncSource source = s.getSource();
+            return new SessionResponse(s.getId(), s.getStoryId(), s.getNewStoryTitle(), source.name(), source.kind(),
+                    source.size(), source.sha256(), source.extractorVersion(), s.getStatus().name(),
+                    s.getBlockCount(), s.getNextChunk(), s.getImageCount(), s.getImageBytes(), s.isApplyOrder(),
+                    s.getCreatedAt(), s.getUpdatedAt(), s.getExpiresAt());
         }
     }
 
@@ -106,6 +113,13 @@ public class AdminSyncController {
     @GetMapping("/sessions")
     public ResponseEntity<ResponseBuilder> recent() {
         return ResponseBuilder.success(sessions.recent().stream().map(SessionResponse::from).toList(),
+                MessagesEnum.SYNC_FETCHED);
+    }
+
+    /** Historial: las sincronizaciones aplicadas (de un relato, o de cualquiera), con el resumen de su informe. */
+    @GetMapping("/history")
+    public ResponseEntity<ResponseBuilder> history(@RequestParam(name = "storyId", required = false) UUID storyId) {
+        return ResponseBuilder.success(sessions.history(storyId).stream().map(SyncResponse::from).toList(),
                 MessagesEnum.SYNC_FETCHED);
     }
 
@@ -155,10 +169,12 @@ public class AdminSyncController {
 
     @PatchMapping("/sessions/{id}/decisions")
     public ResponseEntity<ResponseBuilder> decide(@PathVariable("id") UUID id, @RequestBody DecisionsRequest request) {
-        if (request == null || request.decisions() == null) {
+        if (request == null || (request.decisions() == null && request.applyDocumentOrder() == null)) {
             throw SyncException.invalidDecision("missing decisions");
         }
-        return ResponseBuilder.success(analyze.decide(id, request.decisions()), MessagesEnum.SYNC_DECISIONS_SAVED);
+        List<SyncDecision> decisions = request.decisions() == null ? List.of() : request.decisions();
+        return ResponseBuilder.success(analyze.decide(id, decisions, request.applyDocumentOrder()),
+                MessagesEnum.SYNC_DECISIONS_SAVED);
     }
 
     @GetMapping("/sessions/{id}/items/{key}/content")

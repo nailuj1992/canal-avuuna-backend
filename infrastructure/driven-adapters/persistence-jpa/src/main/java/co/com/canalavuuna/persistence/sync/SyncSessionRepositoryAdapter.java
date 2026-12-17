@@ -11,6 +11,7 @@ import co.com.canalavuuna.model.sync.SyncReport;
 import co.com.canalavuuna.model.sync.SyncSession;
 import co.com.canalavuuna.model.sync.SyncSource;
 import co.com.canalavuuna.model.sync.SyncStatus;
+import co.com.canalavuuna.model.sync.SyncView;
 import co.com.canalavuuna.model.sync.gateways.SyncSessionRepository;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -45,7 +46,7 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
     private static final String OPEN = "('UPLOADING', 'ANALYZED')";
     private static final String COLUMNS = "id, story_id, new_story_title, source_name, source_kind, source_size, "
             + "source_sha256, extractor_version, status, block_count, text_length, next_chunk, image_count, "
-            + "image_bytes, base_revision, created_at, updated_at, expires_at";
+            + "image_bytes, base_revision, apply_order, created_at, updated_at, expires_at";
     private static final String SELECT_SESSION = "SELECT " + COLUMNS + " FROM sync.session ";
 
     private final JdbcClient jdbc;
@@ -58,17 +59,19 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
     @Transactional
     public void save(SyncSession s) {
         jdbc.sql("INSERT INTO sync.session (" + COLUMNS + ") VALUES (:id, :story, :title, :name, :kind, :size, :sha, "
-                        + ":extractor, :status, :blocks, :text, :chunk, :images, :imageBytes, :revision, :created, "
+                        + ":extractor, :status, :blocks, :text, :chunk, :images, :imageBytes, :revision, :order, :created, "
                         + ":updated, :expires) ON CONFLICT (id) DO UPDATE SET status = :status, block_count = :blocks, "
                         + "text_length = :text, next_chunk = :chunk, image_count = :images, image_bytes = :imageBytes, "
-                        + "base_revision = :revision, updated_at = :updated, expires_at = :expires")
+                        + "base_revision = :revision, apply_order = :order, updated_at = :updated, "
+                        + "expires_at = :expires")
                 .param("id", s.getId()).param("story", s.getStoryId()).param("title", s.getNewStoryTitle())
                 .param("name", s.getSource().name()).param("kind", s.getSource().kind().name())
                 .param("size", s.getSource().size()).param("sha", s.getSource().sha256())
                 .param("extractor", s.getSource().extractorVersion()).param("status", s.getStatus().name())
                 .param("blocks", s.getBlockCount()).param("text", s.getTextLength()).param("chunk", s.getNextChunk())
                 .param("images", s.getImageCount()).param("imageBytes", s.getImageBytes())
-                .param("revision", s.getBaseRevision()).param("created", ts(s.getCreatedAt()))
+                .param("revision", s.getBaseRevision()).param("order", s.isApplyOrder())
+                .param("created", ts(s.getCreatedAt()))
                 .param("updated", ts(s.getUpdatedAt())).param("expires", ts(s.getExpiresAt()))
                 .update();
     }
@@ -225,7 +228,20 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
     @Override
     @Transactional
     public void saveReport(UUID sessionId, SyncReport report) {
-        saveColumn(sessionId, "report", report);
+        jdbc.sql("UPDATE sync.session SET report = ?, story_id = COALESCE(story_id, ?) WHERE id = ?")
+                .params(JSON.writeValueAsString(report), report.storyId(), sessionId).update();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SyncView> findHistory(UUID storyId, int limit) {
+        String select = "SELECT " + COLUMNS + ", report FROM sync.session WHERE status = 'APPLIED' "
+                + "AND report IS NOT NULL ";
+        String order = "ORDER BY updated_at DESC LIMIT :limit";
+        var query = storyId == null ? jdbc.sql(select + order)
+                : jdbc.sql(select + "AND story_id = :story " + order).param("story", storyId);
+        return query.param("limit", limit).query((rs, n) -> new SyncView(session(rs, n), null,
+                JSON.readValue(rs.getString("report"), SyncReport.class).summary())).list();
     }
 
     @Override
@@ -290,6 +306,7 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
                 .imageCount(rs.getInt("image_count"))
                 .imageBytes(rs.getLong("image_bytes"))
                 .baseRevision(baseRevision)
+                .applyOrder(rs.getBoolean("apply_order"))
                 .createdAt(rs.getTimestamp("created_at").toInstant())
                 .updatedAt(rs.getTimestamp("updated_at").toInstant())
                 .expiresAt(rs.getTimestamp("expires_at").toInstant())

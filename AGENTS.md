@@ -85,7 +85,7 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `youtube` (announcements) | `upload_announcement` | V9 |
 | `twitch` | `subscription` (EventSub, one row) | V9 |
 | `twitch` (clips) | `channel` (one row), `clip`, `hidden_clip`, `clip_sync` (one row) | V10 |
-| `sync` | `session`, `block_chunk`, `image` (staged bytes), `chapter_draft` — manuscript sync, purged after apply/cancel/expiry; plus `stories.story.revision` (+ triggers) and `stories.image.sha256` | V12 |
+| `sync` | `session`, `block_chunk`, `image` (staged bytes), `chapter_draft` — manuscript sync, purged after apply/cancel/expiry (the session and its report stay as history); plus `stories.story.revision` (+ triggers) and `stories.image.sha256` | V12, V13 |
 
 Add each new schema to `spring.flyway.schemas` in `application.yaml`. Qualify every object in a migration with its
 schema. Entities declare their schema in
@@ -227,8 +227,8 @@ Steps and variables are in the README.
 ## Manuscript sync (book synchronization)
 
 The admin uploads a whole saga as a document and the site is updated from it. **Principles (do not change):** never
-delete anything, never touch publication (`publish_at`), announcements (`announced_at`) or order of existing
-chapters; a low similarity never overwrites or creates silently when there is a reasonable candidate (it becomes a
+delete anything, never touch publication (`publish_at`), announcements (`announced_at`); never change the order of
+existing books/chapters unless the admin explicitly accepts the document order; a low similarity never overwrites or creates silently when there is a reasonable candidate (it becomes a
 CONFLICT the admin resolves).
 
 - Flow (`/api/admin/sync`): the browser extracts the document into **manuscript blocks** (`model/sync/ManuscriptBlock`)
@@ -240,21 +240,37 @@ CONFLICT the admin resolves).
   outline levels, sizes, page breaks, admin overrides for doubtful headings), renders each chapter with
   `RichTextCodec` and compares with the site (`SyncComparer` → `Reconciler`): NEW / MODIFIED / UNCHANGED / ABSENT /
   CONFLICT, with candidates and reasons. Thresholds are configurable (`app.sync.matching.*`, `app.sync.detection.*`).
-- `PATCH /decisions` (include, matchTo = UUID or `NEW`, updateSlug) re-compares against the current DB. Excluded items
-  carry the INFO notice `EXCLUDED_BY_ADMIN`.
+- `PATCH /decisions` (include, matchTo = UUID or `NEW`, updateSlug; plus `applyDocumentOrder`) re-compares against
+  the current DB. Excluded items carry the INFO notice `EXCLUDED_BY_ADMIN`.
+- Reordering: `OrderProposer` puts in `analysis.reorder` what the document order would change (`OrderChange`: the books
+  of the story, or the chapters of one book; current vs proposed). Only matched, non-excluded items move, and only
+  among the slots they already hold (absent/excluded keep theirs); chapters never change book; prologue/epilogue never
+  move; new items go next to their document neighbours (no change if they would just be appended). Accepting is
+  explicit (`sync.session.apply_order`, default false) and is dropped when a re-analysis or a decision changes the
+  proposal. At apply, `ReorderPlanner` checks the ids are exactly those seen, renumbers from 0 (books: prologue first,
+  epilogue last, like the panel) and `SyncPlanWriterAdapter` moves in two phases (to unique negative temporaries, then
+  to the final positions, each `WHERE position = expected`), so no two rows ever share a position; only `position`
+  changes (not `updated_at`, publication or announcements).
 - `POST /apply` (`ApplyManuscriptSyncUseCase` + `SyncPlanWriterAdapter`): checks the story `revision` captured at
   analysis (any book/chapter create, edit, reorder or publication bumps it via triggers), then that conflicts are
   resolved; images are uploaded content-addressed (`chapters/sync/<sha>.<ext>`, `storeIfAbsent`, deduplicated by
   `stories.image.sha256`) outside the transaction; then one transaction locks the story row (`FOR NO KEY UPDATE`),
   re-checks the revision and applies conditional updates (`version`, book `updated_at`). Any mismatch → 409
-  `SYN-0419` and nothing changes. New chapters are drafts appended at the end of their book.
+  `SYN-0419` and nothing changes. New chapters are drafts appended at the end of their book (or in their document
+  place if the order was accepted).
 - Sessions expire 48 h after the last activity (`SyncSession.TIME_TO_LIVE`) and are purged hourly (`app.sync.purge-cron`); at most
   `max-open-sessions` open at once (429).
 - Formats: the back only sees manuscript blocks, so DOCX and PDF differ only in the browser extractor (`format` and
   `extractorVersion` are stored with the session). PDF: `pdf-layout.ts` rebuilds paragraphs from line geometry,
   takes heading levels from the PDF outline and sizes, and drops repeated headers/footers; `page` is validated
   against `ManuscriptLimits.maxPages` (`app.sync.limits.max-pages`).
-- Out of scope for now: reordering, history/markers (next PR).
+- History and reports: the session row and its `report` are kept after the purge (only blocks, images, drafts and
+  the analysis are deleted). `GET /history?storyId=` lists applied syncs (report without lines); `GET /sessions/{id}`
+  returns the full report. Report lines carry the created ids, `moved` and `headingSeq`; new report fields are
+  nullable so older JSON keeps deserializing. Applying a new story links the session to it (`story_id`).
+- Markers: a chapter heading with the Word bookmark `ca-<chapter uuid>` matches that chapter directly. The browser
+  writes them into the admin's own `.docx` (`front: src/sync/docx-markers.ts`, from `headingSeq` + `targetId` of the
+  report, only if the file's SHA-256 is the one synced); the back never receives the file.
 
 ## Phase 6 (polish)
 

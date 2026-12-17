@@ -35,6 +35,8 @@ public class SyncSession {
     private long imageBytes;
     /** Revision del relato al analizar (null antes de analizar o si el relato es nuevo). */
     private Long baseRevision;
+    /** El administrador acepto aplicar el orden del documento (por defecto no: nunca se reorganiza sin pedirlo). */
+    private boolean applyOrder;
     private final Instant createdAt;
     private Instant updatedAt;
     private Instant expiresAt;
@@ -93,6 +95,13 @@ public class SyncSession {
         }
         status = SyncStatus.ANALYZED;
         baseRevision = revision;
+        touch(now);
+    }
+
+    /** Acepta (o deja de aceptar) que se aplique el orden del documento. */
+    public void acceptOrder(boolean accept, Instant now) {
+        requireStatus(SyncStatus.ANALYZED);
+        applyOrder = accept;
         touch(now);
     }
 

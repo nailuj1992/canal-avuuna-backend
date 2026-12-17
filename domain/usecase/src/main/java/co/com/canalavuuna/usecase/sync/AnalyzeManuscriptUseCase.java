@@ -111,14 +111,18 @@ public class AnalyzeManuscriptUseCase {
         sessions.saveDecisions(sessionId, List.of());
         SyncAnalysis analysis = comparer.compare(session.getStoryId(), outline, sessions.findDraftFacts(sessionId),
                 List.of(), now);
-        return store(session, analysis, now);
+        // Lo que se aceptara (o no) es otro analisis: el orden del documento hay que volver a aceptarlo.
+        return store(session, analysis, false, now);
     }
 
     /**
      * Aplica las decisiones del administrador (se suman a las anteriores) y vuelve a comparar con el estado actual del
      * relato.
+     *
+     * @param applyOrder aceptar (true) o rechazar (false) el orden del documento; null = sin cambio. Si las decisiones
+     *                   cambian el orden propuesto, la aceptacion anterior se pierde: el administrador acepta lo que ve
      */
-    public SyncAnalysis decide(UUID sessionId, List<SyncDecision> decisions) {
+    public SyncAnalysis decide(UUID sessionId, List<SyncDecision> decisions, Boolean applyOrder) {
         SyncSession session = sessions.findById(sessionId).orElseThrow(SyncException::notFound);
         Instant now = clock.instant();
         session.requireStatus(SyncStatus.ANALYZED);
@@ -136,12 +140,19 @@ public class AnalyzeManuscriptUseCase {
         sessions.saveDecisions(sessionId, all);
         SyncAnalysis analysis = comparer.compare(session.getStoryId(), previous.outline(),
                 sessions.findDraftFacts(sessionId), all, now);
-        return store(session, analysis, now);
+        boolean accept;
+        if (applyOrder != null) {
+            accept = applyOrder;
+        } else {
+            accept = session.isApplyOrder() && analysis.reorder().equals(previous.reorder());
+        }
+        return store(session, analysis, accept, now);
     }
 
-    private SyncAnalysis store(SyncSession session, SyncAnalysis analysis, Instant now) {
+    private SyncAnalysis store(SyncSession session, SyncAnalysis analysis, boolean applyOrder, Instant now) {
         sessions.saveAnalysis(session.getId(), analysis);
         session.markAnalyzed(analysis.baseRevision(), now);
+        session.acceptOrder(applyOrder && !analysis.reorder().isEmpty(), now);
         sessions.save(session);
         return analysis;
     }

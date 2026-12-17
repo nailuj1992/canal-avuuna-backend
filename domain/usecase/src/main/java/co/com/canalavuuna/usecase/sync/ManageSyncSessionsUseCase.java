@@ -34,6 +34,7 @@ import java.util.UUID;
 public class ManageSyncSessionsUseCase {
 
     private static final int RECENT = 10;
+    private static final int HISTORY = 100;
 
     private final SyncSessionRepository sessions;
     private final StoryRepository stories;
@@ -117,6 +118,11 @@ public class ManageSyncSessionsUseCase {
 
     public List<SyncSession> recent() {
         return sessions.findRecent(RECENT);
+    }
+
+    /** Historial de sincronizaciones aplicadas (de un relato, o de cualquiera con null), la mas reciente primero. */
+    public List<SyncView> history(UUID storyId) {
+        return sessions.findHistory(storyId, HISTORY);
     }
 
     /** Texto del documento y de la web de un capitulo, para compararlos. */

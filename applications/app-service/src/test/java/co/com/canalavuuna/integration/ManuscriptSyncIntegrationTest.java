@@ -458,7 +458,225 @@ class ManuscriptSyncIntegrationTest {
         write("DELETE", base, null, 409);
     }
 
+    @Test
+    void reordersOnlyWhenTheAdminAcceptsTheDocumentOrder() throws Exception {
+        existingStory();
+        Map<String, Object> unoBefore = row(uno);
+        Map<String, Object> dosBefore = row(dos);
+        // El documento trae "Dos" antes que "Uno" y un capitulo nuevo entre ambos.
+        List<ManuscriptBlock> blocks = chapters("Dos", "Medio", "Uno");
+
+        // Sin aceptar el orden: nada existente se mueve y lo nuevo va al final.
+        String first = upload(blocks, "\"storyId\":\"" + story + "\"");
+        JsonNode analysis = analyze(first);
+        assertThat(analysis.path("orderDiffers").asBoolean()).isTrue();
+        JsonNode change = analysis.path("reorder").get(0);
+        assertThat(change.path("kind").asString()).isEqualTo("CHAPTER");
+        assertThat(titles(change.path("current"))).containsExactly("Uno", "Dos");
+        assertThat(titles(change.path("proposed"))).containsExactly("Dos", "Medio", "Uno");
+        JsonNode firstReport = apply(first);
+        assertThat(firstReport.path("chaptersMoved").asInt()).isZero();
+        assertThat(positions()).containsExactly("Uno", "Dos", "Medio");
+
+        // Con el orden aceptado: se reordena, en dos fases, sin tocar texto, publicacion ni anuncios.
+        String second = upload(blocks, "\"storyId\":\"" + story + "\"");
+        JsonNode reanalysis = analyze(second);
+        assertThat(titles(reanalysis.path("reorder").get(0).path("proposed"))).containsExactly("Dos", "Medio", "Uno");
+        decideOrder(second, true);
+        assertThat(view(second).path("session").path("applyDocumentOrder").asBoolean()).isTrue();
+        JsonNode report = apply(second);
+
+        assertThat(positions()).containsExactly("Dos", "Medio", "Uno");
+        assertThat(report.path("chaptersMoved").asInt()).isEqualTo(3);
+        assertThat(report.path("chaptersUpdated").asInt()).isZero();
+        assertThat(lineOf(report, "Uno").path("moved").asBoolean()).isTrue();
+        assertThat(lineOf(report, "Uno").path("action").asString()).isEqualTo("UNCHANGED");
+        Map<String, Object> unoAfter = row(uno);
+        Map<String, Object> dosAfter = row(dos);
+        for (String same : List.of("title", "slug", "content", "version", "publish_at", "announced_at",
+                "created_at", "updated_at")) {
+            assertThat(unoAfter.get(same)).as(same).isEqualTo(unoBefore.get(same));
+            assertThat(dosAfter.get(same)).as(same).isEqualTo(dosBefore.get(same));
+        }
+        assertThat(jdbc.queryForObject("select min(position) from stories.chapter", Integer.class)).isZero();
+
+        // Historial del relato: las dos sincronizaciones, la mas reciente primero, sin el detalle por elemento.
+        JsonNode history = JSON.readTree(write("GET", "/api/admin/sync/history?storyId=" + story, null, 200)
+                .body()).path("data");
+        assertThat(history).hasSize(2);
+        assertThat(history.get(0).path("session").path("id").asString()).isEqualTo(second);
+        assertThat(history.get(0).path("report").path("chaptersMoved").asInt()).isEqualTo(3);
+        assertThat(history.get(0).path("report").path("lines")).isEmpty();
+        assertThat(history.get(1).path("report").path("chaptersCreated").asInt()).isEqualTo(1);
+        // El informe completo sigue disponible, con el capitulo creado y el parrafo de su encabezado (marcadores).
+        JsonNode line = lineOf(view(first).path("report"), "Medio");
+        assertThat(line.path("action").asString()).isEqualTo("CREATED");
+        assertThat(line.path("targetId").asString()).isEqualTo(jdbc.queryForObject(
+                "select id::text from stories.chapter where title = 'Medio'", String.class));
+        assertThat(blocks.get(line.path("headingSeq").asInt()).runs().getFirst().text()).contains("Medio");
+    }
+
+    @Test
+    void anAcceptedOrderInsertsNewChaptersInTheirPlace() throws Exception {
+        existingStory();
+        String session = upload(chapters("Uno", "Medio", "Dos"), "\"storyId\":\"" + story + "\"");
+        JsonNode analysis = analyze(session);
+        assertThat(item(analysis, "Medio", "CHAPTER").path("status").asString()).isEqualTo("NEW");
+        decideOrder(session, true);
+
+        JsonNode report = apply(session);
+
+        assertThat(positions()).containsExactly("Uno", "Medio", "Dos");
+        assertThat(report.path("chaptersMoved").asInt()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select publish_at from stories.chapter where title = 'Medio'",
+                Instant.class)).isNull();
+    }
+
+    @Test
+    void theAcceptanceIsLostWhenTheProposedOrderChanges() throws Exception {
+        existingStory();
+        String session = upload(chapters("Dos", "Uno"), "\"storyId\":\"" + story + "\"");
+        JsonNode analysis = analyze(session);
+        decideOrder(session, true);
+
+        // Excluir "Dos": ya no hay nada que mover, y la aceptacion anterior no vale para otro orden.
+        JsonNode decided = JSON.readTree(write("PATCH", "/api/admin/sync/sessions/" + session + "/decisions",
+                "{\"decisions\":[{\"itemKey\":\"" + item(analysis, "Dos", "CHAPTER").path("key").asString()
+                        + "\",\"include\":false}]}", 200).body()).path("data");
+        assertThat(decided.path("reorder")).isEmpty();
+        assertThat(view(session).path("session").path("applyDocumentOrder").asBoolean()).isFalse();
+
+        // Volver a analizar tambien la descarta.
+        write("PATCH", "/api/admin/sync/sessions/" + session + "/decisions",
+                "{\"decisions\":[{\"itemKey\":\"" + item(analysis, "Dos", "CHAPTER").path("key").asString()
+                        + "\",\"include\":true}],\"applyDocumentOrder\":true}", 200);
+        assertThat(view(session).path("session").path("applyDocumentOrder").asBoolean()).isTrue();
+        analyze(session);
+        assertThat(view(session).path("session").path("applyDocumentOrder").asBoolean()).isFalse();
+        write("POST", "/api/admin/sync/sessions/" + session + "/apply", null, 422);
+        assertThat(positions()).containsExactly("Uno", "Dos");
+    }
+
+    @Test
+    void aReorderFromThePanelAfterAcceptingPreventsApplying() throws Exception {
+        existingStory();
+        String session = upload(chapters("Dos", "Uno"), "\"storyId\":\"" + story + "\"");
+        analyze(session);
+        decideOrder(session, true);
+        write("PUT", "/api/admin/books/" + book + "/chapters/order",
+                "{\"ids\":" + JSON.writeValueAsString(order()) + "}", 200);
+        List<String> before = positions();
+
+        write("POST", "/api/admin/sync/sessions/" + session + "/apply", null, 409);
+
+        assertThat(positions()).isEqualTo(before);
+    }
+
+    @Test
+    void booksAreReorderedWithoutMovingThePrologue() throws Exception {
+        existingStory();
+        String prologue = idOf(write("POST", "/api/admin/stories/" + story + "/books",
+                "{\"kind\":\"PROLOGUE\",\"title\":\"Prólogo\",\"slug\":\"prologo\"}", 201));
+        String second = idOf(write("POST", "/api/admin/stories/" + story + "/books",
+                "{\"kind\":\"BOOK\",\"title\":\"La caida\",\"slug\":\"la-caida\"}", 201));
+        write("POST", "/api/admin/books/" + second + "/chapters",
+                "{\"title\":\"Tres\",\"slug\":\"tres\",\"content\":" + doc(t3) + "}", 201);
+        List<ManuscriptBlock> blocks = new ArrayList<>();
+        heading(blocks, "Libro I — La caida");
+        heading(blocks, "Capítulo 1 — Tres");
+        paragraphs(blocks, t3);
+        heading(blocks, "Libro II — El despertar");
+        heading(blocks, "Capítulo 1 — Uno");
+        paragraphs(blocks, t1);
+        heading(blocks, "Capítulo 2 — Dos");
+        paragraphs(blocks, t2);
+        String session = upload(blocks, "\"storyId\":\"" + story + "\"");
+        JsonNode analysis = analyze(session);
+        JsonNode change = analysis.path("reorder").get(0);
+        assertThat(change.path("kind").asString()).isEqualTo("BOOK");
+        assertThat(titles(change.path("proposed"))).containsExactly("La caida", "El despertar");
+        decideOrder(session, true);
+
+        JsonNode report = apply(session);
+
+        assertThat(report.path("booksMoved").asInt()).isPositive();
+        assertThat(jdbc.queryForList("select id::text from stories.book order by position", String.class))
+                .containsExactly(prologue, second, book);
+    }
+
+    @Test
+    void reportsSavedBeforeReorderingAreStillReadable() throws Exception {
+        existingStory();
+        String id = java.util.UUID.randomUUID().toString();
+        String old = "{\"storyId\":\"" + story + "\",\"storyCreated\":false,\"booksCreated\":0,\"booksRenamed\":0,"
+                + "\"chaptersCreated\":1,\"chaptersUpdated\":0,\"unchanged\":2,\"excluded\":0,\"absent\":0,"
+                + "\"imagesUploaded\":0,\"lines\":[{\"itemKey\":\"c1\",\"kind\":\"CHAPTER\",\"action\":\"CREATED\","
+                + "\"title\":\"Tres\",\"targetId\":null,\"detail\":null}],\"appliedAt\":\"2026-01-01T00:00:00Z\"}";
+        jdbc.update("insert into sync.session (id, story_id, source_name, source_kind, source_size, source_sha256, "
+                + "extractor_version, status, report, created_at, updated_at, expires_at) values (?::uuid, "
+                + "?::uuid, 'saga.docx', 'DOCX', 1, ?, 'docx-1', 'APPLIED', ?, now(), now(), now())", id, story,
+                "c".repeat(64), old);
+
+        JsonNode history = JSON.readTree(write("GET", "/api/admin/sync/history", null, 200).body()).path("data");
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).path("report").path("chaptersMoved").asInt()).isZero();
+        JsonNode line = view(id).path("report").path("lines").get(0);
+        assertThat(line.path("moved").asBoolean()).isFalse();
+        assertThat(line.path("headingSeq").isNull()).isTrue();
+    }
+
     // ------------------------------------------------------------------------------------------------- ayudas
+
+    /** Un libro "El despertar" con los capitulos en este orden ("Uno" y "Dos" con su texto de la web). */
+    private List<ManuscriptBlock> chapters(String... titles) {
+        List<ManuscriptBlock> blocks = new ArrayList<>();
+        heading(blocks, "Libro I — El despertar");
+        for (int i = 0; i < titles.length; i++) {
+            heading(blocks, "Capítulo " + (i + 1) + " — " + titles[i]);
+            String text = switch (titles[i]) {
+                case "Uno" -> t1;
+                case "Dos" -> t2;
+                default -> words(50L + titles[i].hashCode(), 300);
+            };
+            paragraphs(blocks, text);
+        }
+        return blocks;
+    }
+
+    private JsonNode apply(String session) throws Exception {
+        return JSON.readTree(write("POST", "/api/admin/sync/sessions/" + session + "/apply", null, 200).body())
+                .path("data");
+    }
+
+    private JsonNode view(String session) throws Exception {
+        return JSON.readTree(write("GET", "/api/admin/sync/sessions/" + session, null, 200).body()).path("data");
+    }
+
+    private void decideOrder(String session, boolean accept) throws Exception {
+        write("PATCH", "/api/admin/sync/sessions/" + session + "/decisions",
+                "{\"applyDocumentOrder\":" + accept + "}", 200);
+    }
+
+    private List<String> positions() {
+        return jdbc.queryForList("select title from stories.chapter where book_id = ?::uuid order by position",
+                String.class, book);
+    }
+
+    private static List<String> titles(JsonNode entries) {
+        List<String> result = new ArrayList<>();
+        entries.forEach(e -> result.add(e.path("title").asString()));
+        return result;
+    }
+
+    private static JsonNode lineOf(JsonNode report, String title) {
+        for (JsonNode line : report.path("lines")) {
+            if (title.equals(line.path("title").asString())) {
+                return line;
+            }
+        }
+        throw new AssertionError("no line " + title);
+    }
+
 
     private static String words(long seed, int count) {
         String[] syllables = {"ma", "re", "ti", "lo", "su", "ca", "ne", "dri", "ul", "an", "per", "so", "vel"};

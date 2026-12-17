@@ -8,6 +8,7 @@ import co.com.canalavuuna.model.sync.SyncAnalysis;
 import co.com.canalavuuna.model.sync.SyncDecision;
 import co.com.canalavuuna.model.sync.SyncReport;
 import co.com.canalavuuna.model.sync.SyncSession;
+import co.com.canalavuuna.model.sync.SyncView;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -67,7 +68,16 @@ public interface SyncSessionRepository {
 
     List<SyncDecision> findDecisions(UUID sessionId);
 
+    /**
+     * Guarda el informe. Si la sincronizacion creo el relato, la sesion queda asociada a el (para su historial).
+     */
     void saveReport(UUID sessionId, SyncReport report);
+
+    /**
+     * Historial: las sincronizaciones aplicadas, de la mas reciente a la mas antigua, con su informe sin el detalle por
+     * elemento (sin analisis). Con {@code storyId} null, las de cualquier relato.
+     */
+    List<SyncView> findHistory(UUID storyId, int limit);
 
     Optional<SyncReport> findReport(UUID sessionId);
 
