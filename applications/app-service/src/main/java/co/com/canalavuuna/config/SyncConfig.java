@@ -62,7 +62,8 @@ public class SyncConfig {
                 env.getProperty("app.sync.limits.max-image-bytes", Integer.class, l.maxImageBytes()),
                 env.getProperty("app.sync.limits.max-total-image-bytes", Long.class, l.maxTotalImageBytes()),
                 env.getProperty("app.sync.limits.max-chapters", Integer.class, l.maxChapters()),
-                env.getProperty("app.sync.limits.max-open-sessions", Integer.class, l.maxOpenSessions()));
+                env.getProperty("app.sync.limits.max-open-sessions", Integer.class, l.maxOpenSessions()),
+                env.getProperty("app.sync.limits.max-pages", Integer.class, l.maxPages()));
         DetectionSettings d = DetectionSettings.DEFAULTS;
         DetectionSettings detection = new DetectionSettings(
                 env.getProperty("app.sync.detection.accept-score", Double.class, d.acceptScore()),

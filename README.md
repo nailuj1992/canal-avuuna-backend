@@ -238,7 +238,8 @@ aplicación de Twitch que los directos (`TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECR
 ## Sincronización con un manuscrito
 
 Desde el panel (Relatos → «Sincronizar con documento», o «Importar documento» para un relato nuevo) se sube el
-manuscrito completo en `.docx`. El navegador lo lee y lo envía por partes; el back lo valida de nuevo, detecta
+manuscrito completo en `.docx` o `.pdf` (mejor el `.docx`, que conserva estilos; el PDF debe tener texto
+seleccionable, no escaneado). El navegador lo lee y lo envía por partes; el back lo valida de nuevo, detecta
 prólogo, libros, capítulos y epílogo, y lo compara con el sitio. El administrador revisa cada capítulo (nuevo,
 modificado, sin cambios, ausente o conflicto), compara el texto lado a lado, resuelve los conflictos y aplica.
 
@@ -246,7 +247,9 @@ modificado, sin cambios, ausente o conflicto), compara el texto lado a lado, res
   quedan en borrador al final de su libro; los ausentes solo se informan.
 - Si el relato cambia entre el análisis y la aplicación (otra edición, un capítulo nuevo, un reordenamiento o una
   publicación), no se aplica nada (409) y hay que volver a analizar.
-- Límites y umbrales en `application.yaml` (`app.sync.*`). Lo subido se borra al aplicar, al cancelar o al vencer la
+- En un PDF, los párrafos se reconstruyen por la posición de las líneas, los encabezados se reconocen por el índice
+  (marcadores) del PDF y el tamaño de letra, y se quitan cabeceras, pies y números de página repetidos.
+- Límites y umbrales en `application.yaml` (`app.sync.*`, incluido `max-pages` para PDF). Lo subido se borra al aplicar, al cancelar o al vencer la
   sesión.
 
 ## Respaldos
