@@ -23,6 +23,7 @@ include ':youtube-api'
 include ':supabase-storage'
 include ':discord-webhook'
 include ':twitch-api'
+include ':rich-text'
 
 project(':app-service').projectDir = file('./applications/app-service')
 project(':model').projectDir = file('./domain/model')
@@ -34,3 +35,4 @@ project(':youtube-api').projectDir = file('./infrastructure/driven-adapters/yout
 project(':supabase-storage').projectDir = file('./infrastructure/driven-adapters/supabase-storage')
 project(':discord-webhook').projectDir = file('./infrastructure/driven-adapters/discord-webhook')
 project(':twitch-api').projectDir = file('./infrastructure/driven-adapters/twitch-api')
+project(':rich-text').projectDir = file('./infrastructure/driven-adapters/rich-text')

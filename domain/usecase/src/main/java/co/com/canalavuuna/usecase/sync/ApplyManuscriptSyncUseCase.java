@@ -88,11 +88,12 @@ public class ApplyManuscriptSyncUseCase {
         SyncAnalysis analysis = sessions.findAnalysis(sessionId).orElseThrow(SyncException::notFound);
         Map<String, SyncDecision> decisions = new HashMap<>();
         sessions.findDecisions(sessionId).forEach(d -> decisions.put(d.itemKey(), d));
-        requireResolved(analysis, decisions);
         UUID storyId = session.getStoryId();
+        // Primero si el relato cambio: lo que se reviso ya no vale y hay que volver a analizar.
         if (storyId != null && !Objects.equals(writer.currentRevision(storyId), analysis.baseRevision())) {
             throw SyncException.stale("the story changed after the analysis");
         }
+        requireResolved(analysis, decisions);
 
         Map<String, SyncItem> items = new HashMap<>();
         analysis.items().forEach(i -> items.put(i.key(), i));
@@ -271,7 +272,7 @@ public class ApplyManuscriptSyncUseCase {
             if (!url.equals(image.url())) {
                 throw new IllegalStateException("unexpected image address");
             }
-            storyImages.save(new StoryImage(ids.newId(), image.path(), url, staged.contentType(),
+            storyImages.saveIfAbsent(new StoryImage(ids.newId(), image.path(), url, staged.contentType(),
                     staged.data().length, now, image.sha256()));
             uploaded++;
         }

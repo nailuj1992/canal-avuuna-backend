@@ -35,4 +35,8 @@ public class StoryImageEntity {
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
+
+    /** Huella del archivo (hex); null en las anteriores a la sincronizacion de documentos. */
+    @Column(name = "sha256", length = 64)
+    private String sha256;
 }

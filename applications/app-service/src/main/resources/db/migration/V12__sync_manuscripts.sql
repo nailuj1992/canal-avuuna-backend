@@ -49,7 +49,7 @@ CREATE TRIGGER chapter_revision
 
 -- 2) Huella de las imagenes subidas: la sincronizacion reutiliza una imagen ya subida (misma huella) en vez de
 --    duplicarla. Las anteriores a esta migracion no tienen huella (NULL).
-ALTER TABLE stories.image ADD COLUMN sha256 CHAR(64);
+ALTER TABLE stories.image ADD COLUMN sha256 VARCHAR(64);
 CREATE INDEX ix_image_sha256 ON stories.image (sha256) WHERE sha256 IS NOT NULL;
 
 -- 3) Sesiones de sincronizacion: lo que el navegador extrajo del documento (por partes), las imagenes pendientes, el
@@ -59,7 +59,8 @@ CREATE SCHEMA IF NOT EXISTS sync;
 
 CREATE TABLE sync.session (
     id                  UUID          PRIMARY KEY,
-    story_id            UUID          REFERENCES stories.story (id) ON DELETE CASCADE,
+    -- Sin FK (un esquema por modulo): si el relato se borra, aplicar falla (no existe) y la sesion caduca sola.
+    story_id            UUID,
     new_story_title     VARCHAR(150),
     source_name         VARCHAR(255)  NOT NULL,
     source_kind         VARCHAR(10)   NOT NULL,

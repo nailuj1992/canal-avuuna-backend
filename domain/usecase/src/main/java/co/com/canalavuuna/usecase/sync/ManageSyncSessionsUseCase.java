@@ -110,6 +110,11 @@ public class ManageSyncSessionsUseCase {
                 sessions.findReport(sessionId).orElse(null));
     }
 
+    /** Limites que el navegador debe respetar al extraer y enviar el documento (el back los vuelve a comprobar). */
+    public ManuscriptLimits limits() {
+        return settings.limits();
+    }
+
     public List<SyncSession> recent() {
         return sessions.findRecent(RECENT);
     }
