@@ -13,7 +13,10 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,6 +45,13 @@ class UploadStoryImageUseCaseTest {
             public List<StoryImage> findAll() {
                 return List.copyOf(saved);
             }
+
+            @Override
+            public Map<String, StoryImage> findBySha256(Collection<String> sha256) {
+                Map<String, StoryImage> found = new HashMap<>();
+                saved.stream().filter(i -> sha256.contains(i.sha256())).forEach(i -> found.putIfAbsent(i.sha256(), i));
+                return found;
+            }
         }, () -> ID, clock);
     }
 
@@ -59,6 +69,7 @@ class UploadStoryImageUseCaseTest {
         assertThat(image.contentType()).isEqualTo("image/webp");
         assertThat(storage.stored).containsExactly(image.path() + "|image/webp");
         assertThat(saved).containsExactly(image);
+        assertThat(image.sha256()).hasSize(64).matches("[0-9a-f]+");
         assertThat(useCase(storage).execute(PNG).contentType()).isEqualTo("image/png");
     }
 
@@ -97,6 +108,14 @@ class UploadStoryImageUseCaseTest {
         @Override
         public String store(String path, byte[] content, String contentType) {
             stored.add(path + "|" + contentType);
+            return PREFIX + path;
+        }
+
+        @Override
+        public String storeIfAbsent(String path, byte[] content, String contentType) {
+            if (!stored.contains(path + "|" + contentType)) {
+                stored.add(path + "|" + contentType);
+            }
             return PREFIX + path;
         }
     }

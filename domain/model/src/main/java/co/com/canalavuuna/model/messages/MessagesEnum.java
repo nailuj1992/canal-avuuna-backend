@@ -79,6 +79,26 @@ public enum MessagesEnum {
     IMAGE_UPLOAD_FAILED(502, "The image could not be stored; try again", "IMG-0502"),
     IMAGE_STORAGE_NOT_CONFIGURED(503, "Image storage is not configured: set SUPABASE_URL and SUPABASE_SERVICE_KEY", "IMG-0503"),
 
+    // Sincronizacion de documentos (DOCX) con los relatos
+    SYNC_SESSION_CREATED(201, "Sync started", "SYN-0001"),
+    SYNC_CHUNK_SAVED(200, "Document part received", "SYN-0002"),
+    SYNC_IMAGE_SAVED(200, "Image received", "SYN-0003"),
+    SYNC_ANALYZED(200, "Document analyzed", "SYN-0004"),
+    SYNC_DECISIONS_SAVED(200, "Choices saved", "SYN-0005"),
+    SYNC_APPLIED(200, "Sync applied", "SYN-0006"),
+    SYNC_CANCELLED(200, "Sync cancelled", "SYN-0007"),
+    SYNC_FETCHED(200, "Sync retrieved", "SYN-0008"),
+    SYNC_CONTENT_FETCHED(200, "Chapter content retrieved", "SYN-0009"),
+    SYNC_INVALID_MANUSCRIPT(400, "The extracted document is not valid", "SYN-0400"),
+    SYNC_INVALID_IMAGE(400, "The image is not valid: it must be a JPEG, PNG, WebP or GIF of at most 5 MB whose fingerprint matches", "SYN-0401"),
+    SYNC_INVALID_DECISION(400, "That choice is not valid for this item", "SYN-0402"),
+    SYNC_NOT_FOUND(404, "Sync not found", "SYN-0404"),
+    SYNC_WRONG_STEP(409, "The sync is not at that step; reload it", "SYN-0409"),
+    SYNC_STALE(409, "The story changed after the analysis (another edit, new chapter or reorder); analyze the document again", "SYN-0419"),
+    SYNC_LIMIT_EXCEEDED(413, "The document exceeds the sync limits", "SYN-0413"),
+    SYNC_UNRESOLVED(422, "Resolve or exclude the conflicts and errors before applying", "SYN-0422"),
+    SYNC_TOO_MANY_SESSIONS(429, "There are too many syncs in progress; finish or cancel one", "SYN-0429"),
+
     // Respaldos y exportacion
     BACKUPS_FETCHED(200, "Backups retrieved", "BKP-0001"),
     BACKUP_CREATED(201, "Backup created", "BKP-0002"),

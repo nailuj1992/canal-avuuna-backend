@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -201,6 +202,11 @@ class BackupAndExportUseCaseTest {
         @Override
         public List<StoryImage> findAll() {
             return List.of();
+        }
+
+        @Override
+        public Map<String, StoryImage> findBySha256(Collection<String> sha256) {
+            return Map.of();
         }
     }
 }
