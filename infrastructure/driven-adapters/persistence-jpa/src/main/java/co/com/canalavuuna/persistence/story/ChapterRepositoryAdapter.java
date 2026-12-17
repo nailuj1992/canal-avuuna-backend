@@ -77,6 +77,24 @@ public class ChapterRepositoryAdapter implements ChapterRepository {
         return toDomain(jpa.save(entity));
     }
 
+    @Override
+    @Transactional
+    public boolean saveText(Chapter c, int expectedVersion) {
+        return jpa.updateText(c.getId(), expectedVersion, c.getTitle(), c.getSlug(), c.getContent(), c.getWordCount(),
+                c.getVersion(), c.getUpdatedAt()) > 0;
+    }
+
+    @Override
+    @Transactional
+    public boolean savePublication(Chapter c, Instant previousPublishAt) {
+        if (c.getPublishAt() == null) {
+            return previousPublishAt == null ? jpa.keepDraft(c.getId(), c.getUpdatedAt()) > 0
+                    : jpa.unpublish(c.getId(), previousPublishAt, c.getUpdatedAt()) > 0;
+        }
+        return previousPublishAt == null ? jpa.publishDraft(c.getId(), c.getPublishAt(), c.getUpdatedAt()) > 0
+                : jpa.updatePublication(c.getId(), previousPublishAt, c.getPublishAt(), c.getUpdatedAt()) > 0;
+    }
+
     /** Solo posicion y fecha de cambio: un reordenamiento nunca pisa un texto guardado mientras tanto. */
     @Override
     @Transactional
