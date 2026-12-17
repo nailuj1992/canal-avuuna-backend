@@ -56,8 +56,8 @@ class HeadingParsingTest {
         assertThat(StructureDetector.findSeparator("3 — La caída")).containsExactly(1, 4);
         assertThat(StructureDetector.findSeparator("3: La caída")).containsExactly(1, 3);
         assertThat(StructureDetector.findSeparator("3 - La caída")).containsExactly(1, 4);
-        assertThat(StructureDetector.findSeparator("Medio-día")).isNull();
-        assertThat(StructureDetector.findSeparator("sin separador")).isNull();
+        assertThat(StructureDetector.findSeparator("Medio-día")).isEmpty();
+        assertThat(StructureDetector.findSeparator("sin separador")).isEmpty();
     }
 
     @Test

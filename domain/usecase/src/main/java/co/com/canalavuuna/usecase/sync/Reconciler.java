@@ -114,22 +114,29 @@ public final class Reconciler {
             orderDiffers |= chapters.orderDiffers;
         }
         for (WebBook book : web) {
-            if (!matchedBooks.contains(book.id())) {
-                items.add(new SyncItem("a-" + book.id(), ItemKind.BOOK, ItemStatus.ABSENT, null, book.title(),
-                        book.number() == 0 ? null : book.number(), book.id(), book.title(), null, null,
-                        book.updatedAt(), null, List.of(), false, false, null, List.of()));
+            boolean bookMatched = matchedBooks.contains(book.id());
+            if (!bookMatched) {
+                items.add(absentBook(book));
             }
-            for (WebChapter chapter : book.chapters()) {
-                if (!matchedChapters.contains(chapter.id())) {
-                    items.add(new SyncItem("a-" + chapter.id(), ItemKind.CHAPTER, ItemStatus.ABSENT,
-                            matchedBooks.contains(book.id()) ? keyOfBook(books, book.id()) : "a-" + book.id(),
-                            chapter.title(), chapter.number(), chapter.id(), chapter.title(), book.id(),
-                            chapter.version(), null, chapter.publication(), List.of(), false, false, null,
-                            List.of()));
-                }
-            }
+            String parentKey = bookMatched ? keyOfBook(books, book.id()) : "a-" + book.id();
+            book.chapters().stream().filter(c -> !matchedChapters.contains(c.id()))
+                    .forEach(c -> items.add(absentChapter(c, book, parentKey)));
         }
         return new Result(items, orderDiffers);
+    }
+
+    /** Libro de la web que no esta en el documento (no se toca). */
+    private static SyncItem absentBook(WebBook book) {
+        return new SyncItem("a-" + book.id(), ItemKind.BOOK, ItemStatus.ABSENT, null, book.title(),
+                book.number() == 0 ? null : book.number(), book.id(), book.title(), null, null,
+                book.updatedAt(), null, List.of(), false, false, null, List.of());
+    }
+
+    /** Capitulo de la web que no esta en el documento (no se toca). */
+    private static SyncItem absentChapter(WebChapter chapter, WebBook book, String parentKey) {
+        return new SyncItem("a-" + chapter.id(), ItemKind.CHAPTER, ItemStatus.ABSENT, parentKey,
+                chapter.title(), chapter.number(), chapter.id(), chapter.title(), book.id(),
+                chapter.version(), null, chapter.publication(), List.of(), false, false, null, List.of());
     }
 
     private static String keyOfBook(Map<String, BookMatch> books, UUID bookId) {
@@ -441,7 +448,7 @@ public final class Reconciler {
                 note(chapter.key(), SyncNotice.info("MATCHED_BY_ANCHOR", null));
             } else {
                 conflicts.add(chapter.key());
-                candidates.put(chapter.key(), List.of(candidate(pair(chapter, target), OTHER_BOOK)));
+                candidates.put(chapter.key(), List.of(candidate(quickPair(chapter, target), OTHER_BOOK)));
             }
         }
 
@@ -508,7 +515,7 @@ public final class Reconciler {
             List<MatchCandidate> list = new ArrayList<>(candidates.getOrDefault(chapter.key(), List.of()));
             pairs.stream().filter(p -> p.doc() == chapter && isReasonable(p))
                     .forEach(p -> list.add(candidate(p, reasonOf(p))));
-            elsewhere.stream().map(other -> pair(chapter, other))
+            elsewhere.stream().map(other -> quickPair(chapter, other))
                     .filter(p -> p.reliable() && p.content() >= t.matchContent())
                     .forEach(p -> list.add(candidate(p, OTHER_BOOK)));
             list.sort(Comparator.comparingDouble(MatchCandidate::score).reversed());
@@ -538,11 +545,11 @@ public final class Reconciler {
             String choice = adminChoice.get(chapter.key());
             if (bookItem.status() == ItemStatus.CONFLICT) {
                 notices.add(SyncNotice.warning("BOOK_UNRESOLVED", null));
-                return chapterItem(chapter, section, ItemStatus.CONFLICT, null, false, false, chapterCandidates,
+                return chapterItem(chapter, section, ItemStatus.CONFLICT, false, false, chapterCandidates,
                         notices);
             }
             if (choice == null && conflicts.contains(chapter.key())) {
-                return chapterItem(chapter, section, ItemStatus.CONFLICT, null, false, false, chapterCandidates,
+                return chapterItem(chapter, section, ItemStatus.CONFLICT, false, false, chapterCandidates,
                         notices);
             }
             WebChapter target = SyncDecision.NEW.equals(choice) ? null : assigned.get(chapter.key());
@@ -581,66 +588,93 @@ public final class Reconciler {
             if (!parentOk) {
                 notices.add(SyncNotice.warning("PARENT_EXCLUDED", null));
             }
-            return chapterItem(chapter, section, ItemStatus.NEW, null, include && parentOk && !hasError(notices),
+            return chapterItem(chapter, section, ItemStatus.NEW, include && parentOk && !hasError(notices),
                     false, chapterCandidates, notices);
         }
-    }
 
-    private SyncItem matchedItem(DocChapter chapter, DocBook section, WebChapter target, boolean include,
-                                 boolean updateSlug, List<MatchCandidate> candidates, List<SyncNotice> notices) {
-        boolean titleChanged = !chapter.title().equals(target.title());
-        boolean contentChanged = !chapter.canonical().equals(target.canonical());
-        if (!titleChanged && !contentChanged) {
-            return new SyncItem(chapter.key(), ItemKind.CHAPTER, ItemStatus.UNCHANGED, section.key(),
-                    chapter.title(), chapter.ordinal(), target.id(), target.title(), target.bookId(),
-                    target.version(), null, target.publication(), candidates, false, false,
-                    changes(chapter, target, false), notices);
+        private SyncItem matchedItem(DocChapter chapter, DocBook section, WebChapter target, boolean include,
+                                     boolean updateSlug, List<MatchCandidate> candidates, List<SyncNotice> notices) {
+            boolean titleChanged = !chapter.title().equals(target.title());
+            boolean contentChanged = !chapter.canonical().equals(target.canonical());
+            if (!titleChanged && !contentChanged) {
+                return new SyncItem(chapter.key(), ItemKind.CHAPTER, ItemStatus.UNCHANGED, section.key(),
+                        chapter.title(), chapter.ordinal(), target.id(), target.title(), target.bookId(),
+                        target.version(), null, target.publication(), candidates, false, false,
+                        changes(chapter, target, false), notices);
+            }
+            boolean published = !DRAFT.equals(target.publication());
+            if (published && chapter.words() == 0) {
+                notices.add(SyncNotice.error("EMPTY_PUBLISHED", null));
+            }
+            if (target.words() >= LARGE_DROP_MIN_WORDS && chapter.words() < target.words() * t.largeDropRatio()) {
+                notices.add(SyncNotice.warning("LARGE_WORD_DROP", target.words() + " -> " + chapter.words()));
+            }
+            long removed = target.images().stream().filter(src -> !chapter.images().contains(src)).count();
+            if (removed > 0) {
+                notices.add(SyncNotice.warning("IMAGES_REMOVED", String.valueOf(removed)));
+            }
+            if (titleChanged && !updateSlug) {
+                notices.add(SyncNotice.info("SLUG_KEPT", target.slug()));
+            }
+            if (titleChanged && updateSlug && published) {
+                notices.add(SyncNotice.warning("PUBLISHED_SLUG_CHANGES", target.slug()));
+            }
+            return new SyncItem(chapter.key(), ItemKind.CHAPTER, ItemStatus.MODIFIED, section.key(), chapter.title(),
+                    chapter.ordinal(), target.id(), target.title(), target.bookId(), target.version(), null,
+                    target.publication(), candidates, include && !hasError(notices), updateSlug && titleChanged,
+                    changes(chapter, target, updateSlug && titleChanged), notices);
         }
-        boolean published = !DRAFT.equals(target.publication());
-        if (published && chapter.words() == 0) {
-            notices.add(SyncNotice.error("EMPTY_PUBLISHED", null));
-        }
-        if (target.words() >= LARGE_DROP_MIN_WORDS && chapter.words() < target.words() * t.largeDropRatio()) {
-            notices.add(SyncNotice.warning("LARGE_WORD_DROP", target.words() + " -> " + chapter.words()));
-        }
-        long removed = target.images().stream().filter(src -> !chapter.images().contains(src)).count();
-        if (removed > 0) {
-            notices.add(SyncNotice.warning("IMAGES_REMOVED", String.valueOf(removed)));
-        }
-        if (titleChanged && !updateSlug) {
-            notices.add(SyncNotice.info("SLUG_KEPT", target.slug()));
-        }
-        if (titleChanged && updateSlug && published) {
-            notices.add(SyncNotice.warning("PUBLISHED_SLUG_CHANGES", target.slug()));
-        }
-        return new SyncItem(chapter.key(), ItemKind.CHAPTER, ItemStatus.MODIFIED, section.key(), chapter.title(),
-                chapter.ordinal(), target.id(), target.title(), target.bookId(), target.version(), null,
-                target.publication(), candidates, include && !hasError(notices), updateSlug && titleChanged,
-                changes(chapter, target, updateSlug && titleChanged), notices);
-    }
 
-    private static SyncChanges changes(DocChapter chapter, WebChapter target, boolean newSlug) {
-        int kept = (int) target.images().stream().filter(chapter.images()::contains).count();
-        int added = (int) chapter.images().stream().filter(src -> !target.images().contains(src)).count();
-        int removed = target.images().size() - kept;
-        return new SyncChanges(target.title(), chapter.title(), target.slug(),
-                newSlug ? SyncText.slugify(chapter.title(), StoryText.MAX_SLUG) : target.slug(), target.words(),
-                chapter.words(), !chapter.canonical().equals(target.canonical()), kept, added, removed);
-    }
+        private static SyncChanges changes(DocChapter chapter, WebChapter target, boolean newSlug) {
+            int kept = (int) target.images().stream().filter(chapter.images()::contains).count();
+            int added = (int) chapter.images().stream().filter(src -> !target.images().contains(src)).count();
+            int removed = target.images().size() - kept;
+            return new SyncChanges(target.title(), chapter.title(), target.slug(),
+                    newSlug ? SyncText.slugify(chapter.title(), StoryText.MAX_SLUG) : target.slug(), target.words(),
+                    chapter.words(), !chapter.canonical().equals(target.canonical()), kept, added, removed);
+        }
 
-    private static SyncItem chapterItem(DocChapter chapter, DocBook section, ItemStatus status, WebChapter target,
-                                        boolean include, boolean updateSlug, List<MatchCandidate> candidates,
-                                        List<SyncNotice> notices) {
-        SyncChanges changes = status == ItemStatus.NEW ? new SyncChanges(null, chapter.title(), null,
-                SyncText.slugify(chapter.title(), StoryText.MAX_SLUG), 0, chapter.words(), true, 0,
-                chapter.images().size(), 0) : null;
-        return new SyncItem(chapter.key(), ItemKind.CHAPTER, status, section.key(), chapter.title(),
-                chapter.ordinal(), target == null ? null : target.id(), null, null, null, null, null, candidates,
-                include, updateSlug, changes, notices);
-    }
+        private static SyncItem chapterItem(DocChapter chapter, DocBook section, ItemStatus status, boolean include,
+                                            boolean updateSlug, List<MatchCandidate> candidates,
+                                            List<SyncNotice> notices) {
+            SyncChanges changes = status == ItemStatus.NEW ? new SyncChanges(null, chapter.title(), null,
+                    SyncText.slugify(chapter.title(), StoryText.MAX_SLUG), 0, chapter.words(), true, 0,
+                    chapter.images().size(), 0) : null;
+            return new SyncItem(chapter.key(), ItemKind.CHAPTER, status, section.key(), chapter.title(),
+                    chapter.ordinal(), null, null, null, null, null, null, candidates,
+                    include, updateSlug, changes, notices);
+        }
 
-    private Pair pair(DocChapter doc, WebChapter web) {
-        return pair(doc, web, false);
+        private Pair quickPair(DocChapter doc, WebChapter web) {
+            return pair(doc, web, false);
+        }
+
+        /** El par le saca suficiente ventaja al segundo mejor, tanto para el capitulo del documento como el de la web. */
+        private boolean hasMargin(Pair p, List<Pair> pairs) {
+            for (Pair other : pairs) {
+                if (other == p) {
+                    continue;
+                }
+                boolean rival = other.doc() == p.doc() || other.web() == p.web();
+                if (rival && p.score() - other.score() < t.margin() && (isSure(other) || isReasonable(other))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private String reasonOf(Pair p) {
+            if (p.reliable() && p.content() < t.matchContent() && p.title() >= t.candidateTitle() && p.number()) {
+                return "REWRITE";
+            }
+            if (p.title() >= t.candidateTitle() && (!p.reliable() || p.content() < t.candidateContent())) {
+                return "SAME_TITLE";
+            }
+            if (p.content() < t.candidateContent() && p.overlap() >= t.candidateContent()) {
+                return "SHARED_TEXT";
+            }
+            return "SIMILAR_TEXT";
+        }
     }
 
     /**
@@ -660,10 +694,15 @@ public final class Reconciler {
         }
         double title = SyncText.titleSimilarity(doc.title(), web.title());
         boolean number = doc.number() == web.number();
-        double score = reliable ? combined(content, title, number)
-                : (t.titleWeight() * title + t.numberWeight() * (number ? 1 : 0))
-                / Math.max(1e-9, t.titleWeight() + t.numberWeight());
+        double score = reliable ? combined(content, title, number) : titleOnly(title, number);
         return new Pair(doc, web, content, overlap, title, number, score, reliable);
+    }
+
+    /** Parecido de dos textos demasiado cortos para comparar su contenido: solo titulo y numero. */
+    private double titleOnly(double title, boolean number) {
+        double numberScore = number ? 1 : 0;
+        return (t.titleWeight() * title + t.numberWeight() * numberScore)
+                / Math.max(1e-9, t.titleWeight() + t.numberWeight());
     }
 
     private double combined(double content, double title, boolean number) {
@@ -679,36 +718,9 @@ public final class Reconciler {
         return p.title() >= SURE_SHORT_TITLE && p.number();
     }
 
-    /** El par le saca suficiente ventaja al segundo mejor, tanto para el capitulo del documento como el de la web. */
-    private boolean hasMargin(Pair p, List<Pair> pairs) {
-        for (Pair other : pairs) {
-            if (other == p) {
-                continue;
-            }
-            boolean rival = other.doc() == p.doc() || other.web() == p.web();
-            if (rival && p.score() - other.score() < t.margin() && (isSure(other) || isReasonable(other))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     private boolean isReasonable(Pair p) {
         return (p.reliable() && (p.content() >= t.candidateContent() || p.overlap() >= t.candidateContent()))
                 || p.title() >= t.candidateTitle();
-    }
-
-    private String reasonOf(Pair p) {
-        if (p.reliable() && p.content() < t.matchContent() && p.title() >= t.candidateTitle() && p.number()) {
-            return "REWRITE";
-        }
-        if (p.title() >= t.candidateTitle() && (!p.reliable() || p.content() < t.candidateContent())) {
-            return "SAME_TITLE";
-        }
-        if (p.content() < t.candidateContent() && p.overlap() >= t.candidateContent()) {
-            return "SHARED_TEXT";
-        }
-        return "SIMILAR_TEXT";
     }
 
     private static MatchCandidate candidate(Pair p, String reason) {

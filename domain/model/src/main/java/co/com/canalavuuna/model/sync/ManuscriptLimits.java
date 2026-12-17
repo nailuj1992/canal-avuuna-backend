@@ -126,6 +126,10 @@ public record ManuscriptLimits(int maxBlocks, int maxBlocksPerChunk, long maxTex
         if (size != null && (size.isNaN() || size <= 0 || size > 20)) {
             throw invalid(b, "has an invalid font size");
         }
+        checkMetadata(b);
+    }
+
+    private static void checkMetadata(ManuscriptBlock b) {
         if (tooLong(b.styleId()) || tooLong(b.styleName())) {
             throw invalid(b, "has a too long style name");
         }

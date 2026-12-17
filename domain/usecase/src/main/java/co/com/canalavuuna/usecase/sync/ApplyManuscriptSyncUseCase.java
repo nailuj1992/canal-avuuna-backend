@@ -42,7 +42,7 @@ import java.util.stream.Collectors;
  * publicacion, los anuncios o el orden de lo que ya existe.
  *
  * <p>Primero sube las imagenes que falten (fuera de la transaccion: si algo falla despues quedan subidas, sin uso,
- * y se reutilizan al reintentar). Despues escribe todo en una transaccion con el relato bloqueado: si algo cambio
+ * y se reutilizan al reintentar). Despues escribe los cambios en una sola transaccion con el relato bloqueado: si algo cambio
  * desde el analisis, no se aplica nada.</p>
  */
 public class ApplyManuscriptSyncUseCase {
@@ -83,108 +83,27 @@ public class ApplyManuscriptSyncUseCase {
         }
         requireResolved(analysis, decisions);
 
-        Map<String, SyncItem> items = new HashMap<>();
-        analysis.items().forEach(i -> items.put(i.key(), i));
         List<SyncItem> included = analysis.items().stream().filter(SyncItem::included).toList();
         Set<String> chapterKeys = included.stream().filter(i -> i.kind() == ItemKind.CHAPTER).map(SyncItem::key)
                 .collect(Collectors.toSet());
         Map<String, ChapterDraftContent> drafts = new HashMap<>();
         sessions.findDrafts(sessionId, chapterKeys).forEach(d -> drafts.put(d.key(), d));
 
-        SyncPlan.NewStory newStory = null;
+        SyncPlan.NewStory newStory = storyId == null ? newStory(session.getNewStoryTitle()) : null;
         if (storyId == null) {
             storyId = ids.newId();
-            List<Story> all = stories.findAllOrdered();
-            Set<String> taken = all.stream().map(Story::getSlug).collect(Collectors.toSet());
-            String slug = SyncText.uniqueSlug(SyncText.slugify(session.getNewStoryTitle(), StoryText.MAX_SLUG), taken,
-                    StoryText.MAX_SLUG);
-            int position = all.stream().mapToInt(Story::getPosition).max().orElse(-1) + 1;
-            newStory = new SyncPlan.NewStory(session.getNewStoryTitle(), slug, position);
         }
+        BookPlan books = planBooks(analysis, newStory == null ? comparer.books(storyId) : List.of());
+        ChapterPlanner chapters = new ChapterPlanner(books.ids());
+        included.stream().filter(item -> item.kind() == ItemKind.CHAPTER)
+                .forEach(item -> chapters.add(item, drafts.get(item.key())));
 
-        // Libros
-        List<Book> existingBooks = newStory == null ? comparer.books(storyId) : List.of();
-        Set<String> bookSlugs = existingBooks.stream().map(Book::getSlug).collect(Collectors.toCollection(HashSet::new));
-        int nextBookPosition = existingBooks.stream().mapToInt(Book::getPosition).max().orElse(-1) + 1;
-        Map<String, DetectedSection> sections = new HashMap<>();
-        analysis.outline().sections().forEach(s -> sections.put(s.key(), s));
-        Map<String, UUID> bookIds = new HashMap<>();
-        List<SyncPlan.BookCreation> newBooks = new ArrayList<>();
-        List<SyncPlan.BookRename> renamed = new ArrayList<>();
-        List<SyncItem> bookItems = analysis.items().stream()
-                .filter(item -> item.kind() == ItemKind.BOOK && item.status() != ItemStatus.ABSENT).toList();
-        for (SyncItem item : bookItems) {
-            if (item.targetId() != null) {
-                bookIds.put(item.key(), item.targetId());
-            }
-            if (item.included() && item.status() == ItemStatus.NEW) {
-                DetectedSection section = sections.get(item.key());
-                String title = bookTitle(section);
-                String slug = SyncText.uniqueSlug(SyncText.slugify(title, StoryText.MAX_SLUG), bookSlugs,
-                        StoryText.MAX_SLUG);
-                bookSlugs.add(slug);
-                UUID id = ids.newId();
-                bookIds.put(item.key(), id);
-                newBooks.add(new SyncPlan.BookCreation(id, section.kind().bookKind(), title, slug,
-                        nextBookPosition++));
-            } else if (item.included() && item.status() == ItemStatus.MODIFIED) {
-                renamed.add(new SyncPlan.BookRename(item.targetId(), item.targetUpdatedAt(), item.title()));
-            }
-        }
-
-        // Capitulos
-        Map<UUID, List<ChapterSummary>> bookChapters = new HashMap<>();
-        Map<UUID, Set<String>> chapterSlugs = new HashMap<>();
-        Map<UUID, Integer> nextPosition = new HashMap<>();
-        List<SyncPlan.ChapterCreation> newChapters = new ArrayList<>();
-        List<SyncPlan.ChapterUpdate> updated = new ArrayList<>();
-        Set<String> usedImages = new HashSet<>();
-        List<SyncItem> chapterItems = included.stream()
-                .filter(item -> item.kind() == ItemKind.CHAPTER
-                        && (item.status() == ItemStatus.NEW || item.status() == ItemStatus.MODIFIED)).toList();
-        for (SyncItem item : chapterItems) {
-            ChapterDraftContent draft = drafts.get(item.key());
-            if (draft == null || draft.content() == null) {
-                throw SyncException.unresolved("missing text for " + item.key());
-            }
-            if (item.status() == ItemStatus.NEW) {
-                UUID bookId = bookIds.get(item.parentKey());
-                if (bookId == null) {
-                    throw SyncException.unresolved("the book of " + item.key() + " is not included");
-                }
-                Set<String> slugs = slugs(bookId, bookChapters, chapterSlugs);
-                String slug = SyncText.uniqueSlug(SyncText.slugify(draft.title(), StoryText.MAX_SLUG), slugs,
-                        StoryText.MAX_SLUG);
-                slugs.add(slug);
-                int position = nextPosition.computeIfAbsent(bookId, id -> summaries(id, bookChapters).stream()
-                        .mapToInt(ChapterSummary::position).max().orElse(-1) + 1);
-                nextPosition.put(bookId, position + 1);
-                newChapters.add(new SyncPlan.ChapterCreation(ids.newId(), bookId, draft.title(), slug,
-                        draft.content(), draft.wordCount(), position));
-            } else {
-                ChapterSummary current = summaries(item.targetBookId(), bookChapters).stream()
-                        .filter(c -> c.id().equals(item.targetId())).findFirst()
-                        .orElseThrow(() -> SyncException.stale("a chapter was moved or deleted"));
-                String slug = current.slug();
-                if (item.updateSlug()) {
-                    Set<String> slugs = slugs(item.targetBookId(), bookChapters, chapterSlugs);
-                    slugs.remove(current.slug());
-                    slug = SyncText.uniqueSlug(SyncText.slugify(draft.title(), StoryText.MAX_SLUG), slugs,
-                            StoryText.MAX_SLUG);
-                    slugs.add(slug);
-                }
-                updated.add(new SyncPlan.ChapterUpdate(item.targetId(), item.targetVersion(), draft.title(), slug,
-                        draft.content(), draft.wordCount()));
-            }
-            usedImages.addAll(draft.images());
-        }
-
-        SyncPlan plan = new SyncPlan(storyId, newStory, analysis.baseRevision(), newBooks, renamed, newChapters,
-                updated, now);
+        SyncPlan plan = new SyncPlan(storyId, newStory, analysis.baseRevision(), books.created(), books.renamed(),
+                chapters.created, chapters.updated, now);
         if (plan.isEmpty()) {
             throw SyncException.unresolved("there is nothing to apply");
         }
-        int uploaded = uploadImages(sessionId, usedImages, now);
+        int uploaded = uploadImages(sessionId, chapters.usedImages, now);
         writer.apply(plan);
 
         SyncReport report = report(storyId, newStory != null, analysis, plan, decisions, uploaded, now);
@@ -193,6 +112,119 @@ public class ApplyManuscriptSyncUseCase {
         sessions.save(session);
         sessions.purgeData(sessionId);
         return report;
+    }
+
+    private SyncPlan.NewStory newStory(String title) {
+        List<Story> all = stories.findAllOrdered();
+        Set<String> taken = all.stream().map(Story::getSlug).collect(Collectors.toSet());
+        String slug = SyncText.uniqueSlug(SyncText.slugify(title, StoryText.MAX_SLUG), taken, StoryText.MAX_SLUG);
+        int position = all.stream().mapToInt(Story::getPosition).max().orElse(-1) + 1;
+        return new SyncPlan.NewStory(title, slug, position);
+    }
+
+    /** Libros a crear o renombrar, y el id de cada libro del documento que tiene pareja o se crea. */
+    private record BookPlan(Map<String, UUID> ids, List<SyncPlan.BookCreation> created,
+                            List<SyncPlan.BookRename> renamed) {
+    }
+
+    private BookPlan planBooks(SyncAnalysis analysis, List<Book> existingBooks) {
+        Set<String> bookSlugs = existingBooks.stream().map(Book::getSlug).collect(Collectors.toCollection(HashSet::new));
+        int nextPosition = existingBooks.stream().mapToInt(Book::getPosition).max().orElse(-1) + 1;
+        Map<String, DetectedSection> sections = new HashMap<>();
+        analysis.outline().sections().forEach(section -> sections.put(section.key(), section));
+        BookPlan plan = new BookPlan(new HashMap<>(), new ArrayList<>(), new ArrayList<>());
+        List<SyncItem> bookItems = analysis.items().stream()
+                .filter(item -> item.kind() == ItemKind.BOOK && item.status() != ItemStatus.ABSENT).toList();
+        for (SyncItem item : bookItems) {
+            if (item.targetId() != null) {
+                plan.ids().put(item.key(), item.targetId());
+            }
+            if (item.included() && item.status() == ItemStatus.NEW) {
+                DetectedSection section = sections.get(item.key());
+                String title = bookTitle(section);
+                String slug = SyncText.uniqueSlug(SyncText.slugify(title, StoryText.MAX_SLUG), bookSlugs,
+                        StoryText.MAX_SLUG);
+                bookSlugs.add(slug);
+                UUID id = ids.newId();
+                plan.ids().put(item.key(), id);
+                plan.created().add(new SyncPlan.BookCreation(id, section.kind().bookKind(), title, slug,
+                        nextPosition++));
+            } else if (item.included() && item.status() == ItemStatus.MODIFIED) {
+                plan.renamed().add(new SyncPlan.BookRename(item.targetId(), item.targetUpdatedAt(), item.title()));
+            }
+        }
+        return plan;
+    }
+
+    /** Capitulos a crear (al final de su libro) o actualizar, con URLs unicas dentro de cada libro. */
+    private final class ChapterPlanner {
+        final Map<String, UUID> bookIds;
+        final Map<UUID, List<ChapterSummary>> bookChapters = new HashMap<>();
+        final Map<UUID, Set<String>> chapterSlugs = new HashMap<>();
+        final Map<UUID, Integer> nextPosition = new HashMap<>();
+        final List<SyncPlan.ChapterCreation> created = new ArrayList<>();
+        final List<SyncPlan.ChapterUpdate> updated = new ArrayList<>();
+        final Set<String> usedImages = new HashSet<>();
+
+        ChapterPlanner(Map<String, UUID> bookIds) {
+            this.bookIds = bookIds;
+        }
+
+        void add(SyncItem item, ChapterDraftContent draft) {
+            if (item.status() != ItemStatus.NEW && item.status() != ItemStatus.MODIFIED) {
+                return;
+            }
+            if (draft == null || draft.content() == null) {
+                throw SyncException.unresolved("missing text for " + item.key());
+            }
+            if (item.status() == ItemStatus.NEW) {
+                create(item, draft);
+            } else {
+                update(item, draft);
+            }
+            usedImages.addAll(draft.images());
+        }
+
+        private void create(SyncItem item, ChapterDraftContent draft) {
+            UUID bookId = bookIds.get(item.parentKey());
+            if (bookId == null) {
+                throw SyncException.unresolved("the book of " + item.key() + " is not included");
+            }
+            Set<String> slugs = slugs(bookId);
+            String slug = SyncText.uniqueSlug(SyncText.slugify(draft.title(), StoryText.MAX_SLUG), slugs,
+                    StoryText.MAX_SLUG);
+            slugs.add(slug);
+            int position = nextPosition.computeIfAbsent(bookId, id -> summaries(id).stream()
+                    .mapToInt(ChapterSummary::position).max().orElse(-1) + 1);
+            nextPosition.put(bookId, position + 1);
+            created.add(new SyncPlan.ChapterCreation(ids.newId(), bookId, draft.title(), slug, draft.content(),
+                    draft.wordCount(), position));
+        }
+
+        private void update(SyncItem item, ChapterDraftContent draft) {
+            ChapterSummary current = summaries(item.targetBookId()).stream()
+                    .filter(c -> c.id().equals(item.targetId())).findFirst()
+                    .orElseThrow(() -> SyncException.stale("a chapter was moved or deleted"));
+            String slug = current.slug();
+            if (item.updateSlug()) {
+                Set<String> slugs = slugs(item.targetBookId());
+                slugs.remove(current.slug());
+                slug = SyncText.uniqueSlug(SyncText.slugify(draft.title(), StoryText.MAX_SLUG), slugs,
+                        StoryText.MAX_SLUG);
+                slugs.add(slug);
+            }
+            updated.add(new SyncPlan.ChapterUpdate(item.targetId(), item.targetVersion(), draft.title(), slug,
+                    draft.content(), draft.wordCount()));
+        }
+
+        private List<ChapterSummary> summaries(UUID bookId) {
+            return bookChapters.computeIfAbsent(bookId, comparer::chapterSummaries);
+        }
+
+        private Set<String> slugs(UUID bookId) {
+            return chapterSlugs.computeIfAbsent(bookId, id -> summaries(id).stream().map(ChapterSummary::slug)
+                    .collect(Collectors.toCollection(HashSet::new)));
+        }
     }
 
     /**
@@ -227,15 +259,6 @@ public class ApplyManuscriptSyncUseCase {
             return "Epílogo";
         }
         return section.number() == null ? "Libro" : "Libro " + section.number();
-    }
-
-    private List<ChapterSummary> summaries(UUID bookId, Map<UUID, List<ChapterSummary>> cache) {
-        return cache.computeIfAbsent(bookId, comparer::chapterSummaries);
-    }
-
-    private Set<String> slugs(UUID bookId, Map<UUID, List<ChapterSummary>> cache, Map<UUID, Set<String>> slugs) {
-        return slugs.computeIfAbsent(bookId, id -> summaries(id, cache).stream().map(ChapterSummary::slug)
-                .collect(Collectors.toCollection(HashSet::new)));
     }
 
     /** Sube las imagenes del documento que usan los capitulos aplicados y aun no estan en el almacenamiento. */

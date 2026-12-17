@@ -296,19 +296,23 @@ public class TiptapRichTextCodec implements RichTextCodec {
                     }
                 }
             }
-            // Sin saltos al principio ni al final.
-            while (!result.isEmpty() && isType(result.get(0), HARD_BREAK)) {
-                result.remove(0);
-            }
-            while (!result.isEmpty() && isType(result.get(result.size() - 1), HARD_BREAK)) {
-                result.remove(result.size() - 1);
-            }
+            trimBreaks(result);
             for (JsonNode node : result) {
                 if (isType(node, TEXT)) {
                     words += count(node.path(TEXT).asString(""));
                 }
             }
             return result;
+        }
+
+        /** Sin saltos al principio ni al final. */
+        private static void trimBreaks(ArrayNode result) {
+            while (!result.isEmpty() && isType(result.get(0), HARD_BREAK)) {
+                result.remove(0);
+            }
+            while (!result.isEmpty() && isType(result.get(result.size() - 1), HARD_BREAK)) {
+                result.remove(result.size() - 1);
+            }
         }
 
         /** Une el texto al anterior si tiene el mismo formato; si no, agrega un nodo nuevo. */
@@ -354,6 +358,10 @@ public class TiptapRichTextCodec implements RichTextCodec {
             plain.append(clean(text));
         }
 
+        private static String clean(String text) {
+            return CONTROL.matcher(text).replaceAll("");
+        }
+
         RenderedContent finish() {
             while (!content.isEmpty() && isType(content.get(content.size() - 1), HORIZONTAL_RULE)) {
                 content.remove(content.size() - 1);
@@ -367,10 +375,6 @@ public class TiptapRichTextCodec implements RichTextCodec {
             }
             return new RenderedContent(JSON.writeValueAsString(doc), words, plain.toString(), images, notices);
         }
-    }
-
-    private static String clean(String text) {
-        return CONTROL.matcher(text).replaceAll("");
     }
 
     private static int count(String text) {
@@ -413,20 +417,9 @@ public class TiptapRichTextCodec implements RichTextCodec {
                 return canonicalText(node);
             }
             if (IMAGE.equals(type)) {
-                String src = node.path(ATTRS).path("src").asString("");
-                if (!src.isEmpty()) {
-                    images.add(src);
-                }
+                collectImage(node);
             }
-            ArrayNode children = NODES.arrayNode();
-            for (JsonNode child : node.path(CONTENT)) {
-                JsonNode c = canonical(child);
-                if (c != null) {
-                    children.add(c);
-                }
-            }
-            mergeTexts(children);
-            trimSpaces(children);
+            ArrayNode children = children(node);
             if ((PARAGRAPH.equals(type) || HEADING.equals(type)) && !textBlock(children)) {
                 return null;
             }
@@ -443,6 +436,27 @@ public class TiptapRichTextCodec implements RichTextCodec {
             }
             result.put(TYPE, type);
             return result;
+        }
+
+        private void collectImage(JsonNode node) {
+            String src = node.path(ATTRS).path("src").asString("");
+            if (!src.isEmpty()) {
+                images.add(src);
+            }
+        }
+
+        /** Hijos ya normalizados, con el texto contiguo unido y sin espacios en los extremos. */
+        private ArrayNode children(JsonNode node) {
+            ArrayNode children = NODES.arrayNode();
+            for (JsonNode child : node.path(CONTENT)) {
+                JsonNode c = canonical(child);
+                if (c != null) {
+                    children.add(c);
+                }
+            }
+            mergeTexts(children);
+            trimSpaces(children);
+            return children;
         }
 
         private static JsonNode canonicalText(JsonNode node) {

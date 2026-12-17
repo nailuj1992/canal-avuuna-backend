@@ -37,7 +37,7 @@ public record ManuscriptBlock(int seq, BlockType type, List<ManuscriptRun> runs,
                 null, null, false, false, null, null, null, null, null, List.of());
     }
 
-    /** Todo el texto del bloque, sin formato. */
+    /** El texto completo del bloque, sin formato. */
     public String text() {
         if (runs.size() == 1) {
             return runs.getFirst().text();
@@ -47,7 +47,7 @@ public record ManuscriptBlock(int seq, BlockType type, List<ManuscriptRun> runs,
         return sb.toString();
     }
 
-    /** Todo el texto con algo escrito va en negrita. */
+    /** Si el texto con algo escrito va completamente en negrita. */
     public boolean allBold() {
         boolean any = false;
         for (ManuscriptRun run : runs) {

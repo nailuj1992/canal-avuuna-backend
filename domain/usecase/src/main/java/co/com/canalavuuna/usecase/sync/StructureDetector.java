@@ -93,18 +93,32 @@ public final class StructureDetector {
         double score;
         boolean toc;
 
-        Line(int seq, String text, Kind kind, Integer number, String title, boolean headingish, boolean formatted,
-             boolean pageBreak, Integer outline, String anchor) {
-            this.seq = seq;
+        Line(ManuscriptBlock block, String text, Parsed parsed, boolean headingish, boolean formatted,
+             boolean pageBreak) {
+            this.seq = block.seq();
             this.text = text;
-            this.kind = kind;
-            this.number = number;
-            this.title = title;
+            this.kind = parsed == null ? null : parsed.kind();
+            this.number = parsed == null ? null : parsed.number();
+            this.title = parsed == null ? null : parsed.title();
             this.headingish = headingish;
             this.formatted = formatted;
             this.pageBreak = pageBreak;
-            this.signature = headingish + "|" + outline + "|" + formatted + "|" + pageBreak;
-            this.anchor = anchor;
+            this.signature = headingish + "|" + block.outlineLevel() + "|" + formatted + "|" + pageBreak;
+            this.anchor = block.anchor();
+        }
+
+        /** Una linea de texto normal (solo como posible titulo de la anterior). */
+        Line(int seq, String text) {
+            this.seq = seq;
+            this.text = text;
+            this.kind = null;
+            this.number = null;
+            this.title = null;
+            this.headingish = false;
+            this.formatted = false;
+            this.pageBreak = false;
+            this.signature = "false|null|false|false";
+            this.anchor = null;
         }
     }
 
@@ -189,8 +203,8 @@ public final class StructureDetector {
         /** La linea que sigue a un posible encabezado (puede ser su titulo). */
         private void linkNext(ManuscriptBlock block, String text, Line line) {
             if (waitingNext != null) {
-                waitingNext.next = line != null ? line : new Line(block.seq(), text.length() > 200
-                        ? text.substring(0, 200) : text, null, null, null, false, false, false, null, null);
+                String shortText = text.length() > 200 ? text.substring(0, 200) : text;
+                waitingNext.next = line != null ? line : new Line(block.seq(), shortText);
                 waitingNext = null;
             }
             if (line != null) {
@@ -222,18 +236,16 @@ public final class StructureDetector {
             }
             return scan;
         }
-    }
 
-    private Line classify(ManuscriptBlock block, String text, boolean afterBreak) {
-        boolean headingish = block.outlineLevel() != null || matches(HEADING_STYLE, block.styleName())
-                || matches(HEADING_STYLE, block.styleId());
-        boolean formatted = block.allBold() || "center".equals(block.align())
-                || (block.relativeSize() != null && block.relativeSize() >= LARGER_TEXT);
-        boolean pageBreak = afterBreak || block.pageBreakBefore();
-        Parsed parsed = parseHeading(text);
-        return new Line(block.seq(), text, parsed == null ? null : parsed.kind(),
-                parsed == null ? null : parsed.number(), parsed == null ? null : parsed.title(), headingish,
-                formatted, pageBreak, block.outlineLevel(), block.anchor());
+        private Line classify(ManuscriptBlock block, String text, boolean afterBreak) {
+            boolean headingish = block.outlineLevel() != null || matches(HEADING_STYLE, block.styleName())
+                    || matches(HEADING_STYLE, block.styleId());
+            boolean formatted = block.allBold() || "center".equals(block.align())
+                    || (block.relativeSize() != null && block.relativeSize() >= LARGER_TEXT);
+            boolean pageBreak = afterBreak || block.pageBreakBefore();
+            Parsed parsed = parseHeading(text);
+            return new Line(block, text, parsed, headingish, formatted, pageBreak);
+        }
     }
 
     /** Lo que dice una linea con forma de encabezado. */
@@ -256,7 +268,7 @@ public final class StructureDetector {
             return null;
         }
         String[] numbered = splitNumber(rest);
-        return numbered == null ? null
+        return numbered.length == 0 ? null
                 : new Parsed(kind, Integer.parseInt(numbered[0]), blankToNull(numbered[1]));
     }
 
@@ -270,11 +282,11 @@ public final class StructureDetector {
         return word.startsWith("li") || word.equals("book") ? Kind.BOOK : Kind.CHAPTER;
     }
 
-    /** "3 — La caida" -> [3, "La caida"]; "treinta y dos" -> [32, null]; null si no empieza por un numero. */
+    /** "3 — La caida" -> [3, "La caida"]; "treinta y dos" -> [32, ""]; vacio si no empieza por un numero. */
     static String[] splitNumber(String rest) {
         String value = rest.strip();
         int[] sep = findSeparator(value);
-        if (sep != null && sep[0] > 0) {
+        if (sep.length > 0 && sep[0] > 0) {
             Integer number = SyncText.parseNumber(value.substring(0, sep[0]));
             if (number != null) {
                 return new String[] {String.valueOf(number), value.substring(sep[1]).strip()};
@@ -288,12 +300,12 @@ public final class StructureDetector {
                 return new String[] {String.valueOf(number), stripLeadingSeparators(title)};
             }
         }
-        return null;
+        return new String[0];
     }
 
     /**
-     * El primer separador de la linea con los espacios que lo rodean: [inicio, fin], o null. Un guion solo cuenta entre
-     * espacios ("3 - La caida"), para no partir palabras compuestas.
+     * El primer separador de la linea con los espacios que lo rodean: [inicio, fin], o vacio. Un guion solo cuenta
+     * entre espacios ("3 - La caida"), para no partir palabras compuestas.
      */
     static int[] findSeparator(String value) {
         int length = value.length();
@@ -313,7 +325,7 @@ public final class StructureDetector {
                 return new int[] {start, end};
             }
         }
-        return null;
+        return new int[0];
     }
 
     private static String stripLeadingSeparators(String title) {
@@ -597,16 +609,17 @@ public final class StructureDetector {
             Line sub = subtitle == null ? null : scan.shortLines.get(subtitle);
             return sub == null ? null : sub.anchor;
         }
+
+        /** La linea siguiente a "Capitulo 3" es su titulo si es corta, no es otro encabezado y destaca como titulo. */
+        private boolean isSubtitle(Line next) {
+            return next.kind == null && next.text.length() <= settings.maxHeadingLength()
+                    && (next.headingish || next.formatted
+                    || (!SENTENCE_END.matcher(next.text).find() && next.pageBreak));
+        }
     }
 
     private static void addDoubtful(List<HeadingCandidate> doubtful, Line line, String reason) {
         doubtful.add(new HeadingCandidate(line.seq, line.text, StructureRole.TEXT, reason, line.score));
-    }
-
-    /** La linea siguiente a "Capitulo 3" es su titulo si es corta, no es otro encabezado y destaca como titulo. */
-    private boolean isSubtitle(Line next) {
-        return next.kind == null && next.text.length() <= settings.maxHeadingLength()
-                && (next.headingish || next.formatted || !SENTENCE_END.matcher(next.text).find() && next.pageBreak);
     }
 
     /**

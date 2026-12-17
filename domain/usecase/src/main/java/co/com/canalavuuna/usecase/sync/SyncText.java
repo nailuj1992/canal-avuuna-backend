@@ -156,8 +156,21 @@ public final class SyncText {
                 slug = slug.substring(0, cut);
             }
         }
-        slug = slug.replaceAll("^-+|-+$", "");
+        slug = trimDashes(slug);
         return slug.isEmpty() ? "capitulo" : slug;
+    }
+
+    /** Sin guiones al principio ni al final. */
+    static String trimDashes(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) == '-') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) == '-') {
+            end--;
+        }
+        return value.substring(start, end);
     }
 
     /** {@code base}, o {@code base-2}, {@code base-3}... el primero que no este en {@code taken}. */
@@ -168,7 +181,7 @@ public final class SyncText {
         for (int i = 2; ; i++) {
             String suffix = "-" + i;
             String head = base.length() + suffix.length() > max ? base.substring(0, max - suffix.length()) : base;
-            String candidate = head.replaceAll("-+$", "") + suffix;
+            String candidate = trimDashes(head) + suffix;
             if (!taken.contains(candidate)) {
                 return candidate;
             }

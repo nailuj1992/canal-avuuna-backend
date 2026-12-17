@@ -180,20 +180,26 @@ public class AnalyzeManuscriptUseCase {
             if (item == null) {
                 throw SyncException.invalidDecision("unknown item " + decision.itemKey());
             }
-            if (decision.matchTo() != null && !SyncDecision.NEW.equals(decision.matchTo())) {
-                UUID target;
-                try {
-                    target = UUID.fromString(decision.matchTo());
-                } catch (IllegalArgumentException e) {
-                    throw SyncException.invalidDecision("invalid target");
-                }
-                if (targets.get(target) != item.kind()) {
-                    throw SyncException.invalidDecision("the target is not a " + item.kind() + " of this story");
-                }
-            }
+            validateTarget(decision, item, targets);
             if (Boolean.TRUE.equals(decision.updateSlug()) && item.kind() != ItemKind.CHAPTER) {
                 throw SyncException.invalidDecision("only chapters change their address");
             }
+        }
+    }
+
+    /** La pareja elegida debe ser un libro o capitulo del relato, del mismo tipo que el elemento. */
+    private static void validateTarget(SyncDecision decision, SyncItem item, Map<UUID, ItemKind> targets) {
+        if (decision.matchTo() == null || SyncDecision.NEW.equals(decision.matchTo())) {
+            return;
+        }
+        UUID target;
+        try {
+            target = UUID.fromString(decision.matchTo());
+        } catch (IllegalArgumentException e) {
+            throw SyncException.invalidDecision("invalid target");
+        }
+        if (targets.get(target) != item.kind()) {
+            throw SyncException.invalidDecision("the target is not a " + item.kind() + " of this story");
         }
     }
 }
