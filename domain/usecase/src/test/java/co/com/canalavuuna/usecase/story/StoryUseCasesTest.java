@@ -137,6 +137,78 @@ class StoryUseCasesTest {
     }
 
     @Test
+    void savingTextNeverOverwritesPublicationOrPosition() {
+        Book book = book("libro-1");
+        Chapter chapter = chapter(book, "cap-1", 10);
+        Instant at = clock.instant().plus(Duration.ofDays(2));
+        // Mientras se guarda el texto, otra pestaña programa el capitulo y otra lo mueve.
+        store.beforeWrite = () -> {
+            chapters.changePublication(chapter.getId(), PublicationMode.SCHEDULE, at);
+            Chapter moved = store.chapterRepository.findById(chapter.getId()).orElseThrow();
+            moved.moveTo(7, clock.instant());
+            store.chapterRepository.savePositions(List.of(moved));
+        };
+
+        Chapter saved = chapters.update(chapter.getId(), 1, new ChapterDraft("Nuevo", "cap-1", TEXT, 20));
+
+        assertThat(saved.getTitle()).isEqualTo("Nuevo");
+        assertThat(saved.getVersion()).isEqualTo(2);
+        assertThat(saved.getPublishAt()).isEqualTo(at);
+        assertThat(saved.getPosition()).isEqualTo(7);
+    }
+
+    @Test
+    void textSavedMeanwhileIsNotLost() {
+        Book book = book("libro-1");
+        Chapter chapter = chapter(book, "cap-1", 10);
+        store.beforeWrite = () -> chapters.update(chapter.getId(), 1,
+                new ChapterDraft("Otra pestaña", "cap-1", TEXT, 30));
+
+        assertThatThrownBy(() -> chapters.update(chapter.getId(), 1, new ChapterDraft("Esta", "cap-1", TEXT, 20)))
+                .isInstanceOf(ChapterVersionConflictException.class);
+        assertThat(chapters.get(chapter.getId()).getTitle()).isEqualTo("Otra pestaña");
+        assertThat(chapters.get(chapter.getId()).getVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void emptyingTextWhilePublishedMeanwhileIsRejected() {
+        Book book = book("libro-1");
+        Chapter chapter = chapter(book, "cap-1", 10);
+        store.beforeWrite = () -> chapters.changePublication(chapter.getId(), PublicationMode.NOW, null);
+
+        assertThatThrownBy(() -> chapters.update(chapter.getId(), 1, new ChapterDraft("T", "cap-1", TEXT, 0)))
+                .isInstanceOf(EmptyChapterException.class);
+        assertThat(chapters.get(chapter.getId()).getWordCount()).isEqualTo(10);
+    }
+
+    @Test
+    void changingPublicationNeverOverwritesText() {
+        Book book = book("libro-1");
+        Chapter chapter = chapter(book, "cap-1", 10);
+        // Mientras se publica, otra pestaña guarda un texto nuevo.
+        store.beforeWrite = () -> chapters.update(chapter.getId(), 1, new ChapterDraft("Nuevo", "cap-1", TEXT, 20));
+
+        Chapter published = chapters.changePublication(chapter.getId(), PublicationMode.NOW, null);
+
+        assertThat(published.statusAt(clock.instant())).isEqualTo(ChapterStatus.PUBLISHED);
+        assertThat(published.getTitle()).isEqualTo("Nuevo");
+        assertThat(published.getWordCount()).isEqualTo(20);
+        assertThat(published.getVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void publicationChangedMeanwhileIsDecidedAgainWithTheCurrentState() {
+        Book book = book("libro-1");
+        Chapter chapter = chapter(book, "cap-1", 10);
+        Instant at = clock.instant().plus(Duration.ofDays(2));
+        store.beforeWrite = () -> chapters.changePublication(chapter.getId(), PublicationMode.SCHEDULE, at);
+
+        Chapter draft = chapters.changePublication(chapter.getId(), PublicationMode.DRAFT, null);
+
+        assertThat(draft.getPublishAt()).isNull();
+    }
+
+    @Test
     void slugsAreUniquePerBookAndValidated() {
         Book one = book("libro-1");
         Book two = book("libro-2");

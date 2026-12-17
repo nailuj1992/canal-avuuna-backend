@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -99,6 +100,22 @@ final class InMemoryStories {
         }
     };
 
+    /** Otra peticion que escribe justo antes de la proxima escritura de texto o publicacion (una sola vez). */
+    Runnable beforeWrite = () -> { };
+
+    private void runBeforeWrite() {
+        Runnable hook = beforeWrite;
+        beforeWrite = () -> { };
+        hook.run();
+    }
+
+    /** Copia de un capitulo con otra publicacion y posicion (como si se leyera de la base). */
+    static Chapter copy(Chapter c, Instant publishAt, int position) {
+        return Chapter.builder().id(c.getId()).bookId(c.getBookId()).title(c.getTitle()).slug(c.getSlug())
+                .content(c.getContent()).wordCount(c.getWordCount()).position(position).publishAt(publishAt)
+                .version(c.getVersion()).createdAt(c.getCreatedAt()).updatedAt(c.getUpdatedAt()).build();
+    }
+
     final ChapterRepository chapterRepository = new ChapterRepository() {
         @Override
         public List<ChapterSummary> findAllSummaries() {
@@ -123,7 +140,8 @@ final class InMemoryStories {
 
         @Override
         public Optional<Chapter> findById(UUID id) {
-            return Optional.ofNullable(chapters.get(id));
+            // Una copia, como si se leyera de la base: cambiarla no cambia lo guardado.
+            return Optional.ofNullable(chapters.get(id)).map(c -> copy(c, c.getPublishAt(), c.getPosition()));
         }
 
         @Override
@@ -136,6 +154,34 @@ final class InMemoryStories {
         public Chapter save(Chapter chapter) {
             chapters.put(chapter.getId(), chapter);
             return chapter;
+        }
+
+        @Override
+        public boolean saveText(Chapter chapter, int expectedVersion) {
+            runBeforeWrite();
+            Chapter stored = chapters.get(chapter.getId());
+            if (stored == null || stored.getVersion() != expectedVersion
+                    || (stored.getPublishAt() != null && chapter.getWordCount() == 0)) {
+                return false;
+            }
+            chapters.put(chapter.getId(), copy(chapter, stored.getPublishAt(), stored.getPosition()));
+            return true;
+        }
+
+        @Override
+        public boolean savePublication(Chapter chapter, Instant previousPublishAt) {
+            runBeforeWrite();
+            Chapter stored = chapters.get(chapter.getId());
+            if (stored == null || !Objects.equals(stored.getPublishAt(), previousPublishAt)
+                    || (chapter.getPublishAt() != null && stored.getWordCount() == 0)) {
+                return false;
+            }
+            chapters.put(chapter.getId(), Chapter.builder().id(stored.getId()).bookId(stored.getBookId())
+                    .title(stored.getTitle()).slug(stored.getSlug()).content(stored.getContent())
+                    .wordCount(stored.getWordCount()).position(stored.getPosition())
+                    .publishAt(chapter.getPublishAt()).version(stored.getVersion())
+                    .createdAt(stored.getCreatedAt()).updatedAt(chapter.getUpdatedAt()).build());
+            return true;
         }
 
         @Override

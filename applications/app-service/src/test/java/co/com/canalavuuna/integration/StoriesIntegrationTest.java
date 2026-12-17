@@ -2,6 +2,8 @@ package co.com.canalavuuna.integration;
 
 import co.com.canalavuuna.MainApplication;
 import co.com.canalavuuna.model.admin.GithubProfile;
+import co.com.canalavuuna.model.story.Chapter;
+import co.com.canalavuuna.model.story.ChapterDraft;
 import co.com.canalavuuna.model.story.ChapterSummary;
 import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.usecase.admin.AuthenticateAdminUseCase;
@@ -171,13 +173,59 @@ class StoriesIntegrationTest {
                 .extracting(ChapterSummary::slug).containsExactly("ahora", "luego");
 
         chapterRepository.markAnnounced(UUID.fromString(now), Instant.now());
-        // Editar el capitulo despues (save) conserva la marca.
+        // Editar el capitulo despues conserva la marca.
         write("PUT", "/api/admin/chapters/" + now,
                 "{\"title\":\"Ahora 2\",\"slug\":\"ahora\",\"content\":" + DOC + ",\"version\":1}", 200);
 
         assertThat(chapterRepository.findUnannounced(Instant.now(), 5)).isEmpty();
         assertThat(jdbc.queryForObject("select announced_at is not null from stories.chapter where id = ?::uuid",
                 Boolean.class, now)).isTrue();
+    }
+
+    @Test
+    void staleCopiesNeverOverwriteTextPublicationPositionOrAnnouncement() throws Exception {
+        String story = idOf(write("POST", "/api/admin/stories", "{\"title\":\"Saga\",\"slug\":\"saga\"}", 201));
+        String book = idOf(write("POST", "/api/admin/stories/" + story + "/books",
+                "{\"kind\":\"BOOK\",\"title\":\"Uno\",\"slug\":\"uno\"}", 201));
+        UUID id = UUID.fromString(idOf(write("POST", "/api/admin/books/" + book + "/chapters",
+                "{\"title\":\"Uno\",\"slug\":\"uno\",\"content\":" + DOC + "}", 201)));
+        Chapter stale = chapterRepository.findById(id).orElseThrow();
+
+        // Despues de leerlo: otra peticion lo publica, lo anuncia y lo mueve.
+        write("PUT", "/api/admin/chapters/" + id + "/publication", "{\"mode\":\"NOW\"}", 200);
+        chapterRepository.markAnnounced(id, Instant.now());
+        jdbc.update("update stories.chapter set position = 5 where id = ?", id);
+        Instant publishedAt = chapterRepository.findById(id).orElseThrow().getPublishAt();
+
+        // Guardar el texto con la copia vieja no toca la publicacion, el anuncio ni la posicion.
+        stale.edit(new ChapterDraft("Uno 2", "uno", DOC, 4), 1, Instant.now());
+        assertThat(chapterRepository.saveText(stale, 1)).isTrue();
+        Chapter current = chapterRepository.findById(id).orElseThrow();
+        assertThat(current.getTitle()).isEqualTo("Uno 2");
+        assertThat(current.getVersion()).isEqualTo(2);
+        assertThat(current.getPublishAt()).isEqualTo(publishedAt);
+        assertThat(current.getPosition()).isEqualTo(5);
+        assertThat(jdbc.queryForObject("select announced_at is not null from stories.chapter where id = ?",
+                Boolean.class, id)).isTrue();
+
+        // Una version vieja no se guarda; tampoco un texto vacio en un capitulo publicado.
+        assertThat(chapterRepository.saveText(stale, 1)).isFalse();
+        Chapter emptied = chapterRepository.findById(id).orElseThrow();
+        emptied.unpublish(Instant.now());
+        emptied.edit(new ChapterDraft("Vacio", "uno", DOC, 0), 2, Instant.now());
+        assertThat(chapterRepository.saveText(emptied, 2)).isFalse();
+
+        // Cambiar la publicacion con una copia vieja (que aun lo cree borrador) no se aplica ni toca el texto.
+        Chapter staleDraft = chapterRepository.findById(id).orElseThrow();
+        Instant previous = staleDraft.getPublishAt();
+        staleDraft.unpublish(Instant.now());
+        assertThat(chapterRepository.savePublication(staleDraft, null)).isFalse();
+        assertThat(chapterRepository.savePublication(staleDraft, previous)).isTrue();
+        current = chapterRepository.findById(id).orElseThrow();
+        assertThat(current.getPublishAt()).isNull();
+        assertThat(current.getTitle()).isEqualTo("Uno 2");
+        assertThat(current.getVersion()).isEqualTo(2);
+        assertThat(current.getPosition()).isEqualTo(5);
     }
 
     private HttpResponse<String> write(String method, String path, String json, int expectedStatus)

@@ -7,6 +7,7 @@ import co.com.canalavuuna.model.story.ChapterDraft;
 import co.com.canalavuuna.model.story.ChapterSummary;
 import co.com.canalavuuna.model.story.exceptions.BookNotFoundException;
 import co.com.canalavuuna.model.story.exceptions.ChapterNotFoundException;
+import co.com.canalavuuna.model.story.exceptions.ChapterVersionConflictException;
 import co.com.canalavuuna.model.story.exceptions.SlugInUseException;
 import co.com.canalavuuna.model.story.gateways.BookRepository;
 import co.com.canalavuuna.model.story.gateways.ChapterRepository;
@@ -22,6 +23,8 @@ public class ManageChaptersUseCase {
 
     /** Que hacer con la publicacion de un capitulo. */
     public enum PublicationMode { DRAFT, NOW, SCHEDULE }
+
+    private static final int PUBLICATION_ATTEMPTS = 2;
 
     private final BookRepository books;
     private final ChapterRepository chapters;
@@ -54,23 +57,43 @@ public class ManageChaptersUseCase {
         return chapters.findById(chapterId).orElseThrow(ChapterNotFoundException::new);
     }
 
+    /**
+     * Guarda el texto. Solo escribe el texto (nunca la publicacion, el anuncio ni la posicion) y solo si nadie lo
+     * cambio desde que se abrio en el editor ({@code expectedVersion}).
+     */
     public Chapter update(UUID chapterId, int expectedVersion, ChapterDraft draft) {
         Chapter chapter = get(chapterId);
         requireFreeSlug(chapter.getBookId(), draft.slug(), chapterId);
         chapter.edit(draft, expectedVersion, clock.instant());
-        return chapters.save(chapter);
+        if (!chapters.saveText(chapter, expectedVersion)) {
+            // Cambio entre la lectura y la escritura: se explica con el estado actual.
+            Chapter current = get(chapterId);
+            current.edit(draft, expectedVersion, clock.instant());
+            throw new ChapterVersionConflictException();
+        }
+        return get(chapterId);
     }
 
-    /** {@code at} solo cuenta con {@link PublicationMode#SCHEDULE}. */
+    /**
+     * Publica, programa o pasa a borrador. Solo escribe la fecha de publicacion (nunca el texto) y solo si no cambio
+     * mientras tanto; si cambio, se vuelve a decidir con el estado actual una vez. {@code at} solo cuenta con
+     * {@link PublicationMode#SCHEDULE}.
+     */
     public Chapter changePublication(UUID chapterId, PublicationMode mode, Instant at) {
-        Chapter chapter = get(chapterId);
-        Instant now = clock.instant();
-        switch (mode == null ? PublicationMode.DRAFT : mode) {
-            case NOW -> chapter.publishNow(now);
-            case SCHEDULE -> chapter.schedule(at, now);
-            case DRAFT -> chapter.unpublish(now);
+        for (int attempt = 0; attempt < PUBLICATION_ATTEMPTS; attempt++) {
+            Chapter chapter = get(chapterId);
+            Instant previous = chapter.getPublishAt();
+            Instant now = clock.instant();
+            switch (mode == null ? PublicationMode.DRAFT : mode) {
+                case NOW -> chapter.publishNow(now);
+                case SCHEDULE -> chapter.schedule(at, now);
+                case DRAFT -> chapter.unpublish(now);
+            }
+            if (chapters.savePublication(chapter, previous)) {
+                return get(chapterId);
+            }
         }
-        return chapters.save(chapter);
+        throw new ChapterVersionConflictException();
     }
 
     public void delete(UUID chapterId) {
