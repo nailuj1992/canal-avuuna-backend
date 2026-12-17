@@ -349,4 +349,14 @@ class ReconcilerTest {
         assertThat(chapters(result)).filteredOn(i -> i.status() == ItemStatus.NEW).hasSize(2)
                 .allMatch(SyncItem::included);
     }
+
+    @Test
+    void bookTitleInCapitalsIsNotARename() {
+        List<DocBook> doc = List.of(new DocBook("s1", SectionKind.BOOK, 1, "EL COMIENZO",
+                List.of(doc(1, "Uno", t1)), List.of()));
+        Reconciler.Result result = run(doc, webBook(web(1, "Uno", t1)));
+
+        assertThat(item(result, "s1").status()).isEqualTo(ItemStatus.UNCHANGED);
+        assertThat(item(result, "s1").included()).isFalse();
+    }
 }

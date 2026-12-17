@@ -210,4 +210,79 @@ class StructureDetectorTest {
         assertThat(outline.sections().getFirst().kind()).isEqualTo(SectionKind.BOOK);
         assertThat(outline.notices()).anyMatch(n -> n.code().equals("NO_BOOK_HEADINGS"));
     }
+
+    // Formato de un manuscrito real: titulo del documento, PRÓLOGO con subtitulo, libros en mayusculas con raya y
+    // capitulos en romanos con guion o raya.
+    private void masterLayout(boolean styled) {
+        line("Mi saga, el comienzo", styled ? "Title" : null);
+        line("PRÓLOGO", styled ? "Heading 1" : null);
+        line("El eco de un juramento", styled ? "Heading 2" : null);
+        body(6);
+        line("LIBRO I — LAS RUINAS DEL NORTE", styled ? "Heading 1" : null);
+        for (String c : List.of("I - Una hija del norte", "II - El encuentro", "III — El camino")) {
+            line("CAPÍTULO " + c, styled ? "Heading 2" : null);
+            body(4);
+        }
+        line("LIBRO II — EL VIAJE DE LOS OLVIDADOS", styled ? "Heading 1" : null);
+        for (String c : List.of("I — Más allá del mar", "II — Los hijos del alba")) {
+            line("CAPÍTULO " + c, styled ? "Heading 2" : null);
+            body(4);
+        }
+    }
+
+    /** Con estilo de titulo, o un parrafo sin ningun formato (como sale de un PDF). */
+    private void line(String text, String style) {
+        if (style == null) {
+            blocks.add(ManuscriptBlock.paragraph(blocks.size(), text));
+        } else {
+            heading(text, style, false);
+        }
+    }
+
+    @Test
+    void readsTheMasterLayoutWithStyles() {
+        masterLayout(true);
+        checkMasterLayout(detect(List.of()));
+    }
+
+    @Test
+    void readsTheMasterLayoutWithoutStyles() {
+        masterLayout(false);
+        DetectedOutline outline = detect(List.of());
+        checkMasterLayout(outline);
+        // Sin estilos el subtitulo se deduce por su forma: queda un aviso para revisarlo.
+        assertThat(outline.sections().getFirst().notices()).anyMatch(n -> n.code().equals("TITLE_FROM_NEXT_LINE"));
+    }
+
+    private void checkMasterLayout(DetectedOutline outline) {
+        assertThat(outline.sections()).extracting(DetectedSection::kind)
+                .containsExactly(SectionKind.PROLOGUE, SectionKind.BOOK, SectionKind.BOOK);
+        DetectedSection prologue = outline.sections().getFirst();
+        assertThat(prologue.title()).isEqualTo("El eco de un juramento");
+        assertThat(titles(prologue)).containsExactly("El eco de un juramento");
+        // El subtitulo no forma parte del texto.
+        assertThat(texts.get(prologue.chapters().getFirst().key())).hasSize(6);
+        assertThat(outline.sections().get(1).title()).isEqualTo("LAS RUINAS DEL NORTE");
+        assertThat(titles(outline.sections().get(1))).containsExactly("Una hija del norte", "El encuentro", "El camino");
+        assertThat(outline.sections().get(2).chapters()).extracting(DetectedChapter::declaredNumber)
+                .containsExactly(1, 2);
+        assertThat(outline.notices()).anyMatch(n -> n.code().equals("FRONT_MATTER_SKIPPED"))
+                .noneMatch(n -> n.level() == NoticeLevel.ERROR);
+        assertThat(outline.doubtful()).isEmpty();
+    }
+
+    @Test
+    void aShortSentenceAfterAChapterHeadingStaysInTheText() {
+        heading("Capítulo 1", null, true);
+        blocks.add(ManuscriptBlock.paragraph(blocks.size(), "Llovía."));
+        body(4);
+        heading("Capítulo 2", null, true);
+        blocks.add(ManuscriptBlock.paragraph(blocks.size(), "—No vuelvas —dijo ella"));
+        body(4);
+
+        DetectedOutline outline = detect(List.of());
+
+        assertThat(titles(outline.sections().getFirst())).doesNotContain("Llovía.", "—No vuelvas —dijo ella");
+        assertThat(outline.sections().getFirst().chapters()).allMatch(c -> texts.get(c.key()).size() == 5);
+    }
 }

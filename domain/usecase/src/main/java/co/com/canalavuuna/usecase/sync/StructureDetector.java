@@ -7,6 +7,7 @@ import co.com.canalavuuna.model.sync.DetectedSection;
 import co.com.canalavuuna.model.sync.DetectionSettings;
 import co.com.canalavuuna.model.sync.HeadingCandidate;
 import co.com.canalavuuna.model.sync.ManuscriptBlock;
+import co.com.canalavuuna.model.sync.NoticeLevel;
 import co.com.canalavuuna.model.sync.SectionKind;
 import co.com.canalavuuna.model.sync.StructureOverride;
 import co.com.canalavuuna.model.sync.StructureRole;
@@ -64,6 +65,9 @@ public final class StructureDetector {
     private static final Pattern SENTENCE_END = Pattern.compile("[.?!…»\"”]\\s*$");
     private static final Pattern TOC_STYLE_ID = Pattern.compile("^(toc|tdc)\\d*$", Pattern.CASE_INSENSITIVE);
     private static final int BODY_AFTER_FIRST_CHAPTER = 50;
+    private static final int PLAIN_TITLE_LENGTH = 80;
+    private static final int PLAIN_TITLE_WORDS = 10;
+    private static final Pattern PLAIN_TITLE_END = Pattern.compile("[,;:\\-–—]\\s*$");
     private static final double LARGER_TEXT = 1.15;
     private static final double SURE_MARGIN = 0.15;
     private static final double DOMINANT_BONUS = 0.1;
@@ -346,7 +350,9 @@ public final class StructureDetector {
                             List.of(SyncNotice.info("MARKED_BY_ADMIN", null))));
                     expectedChapter = number + 1;
                 } else if (line.headingish && scan.dominant != null && line.pageBreak
-                        && line.signature.equals(scan.dominant)) {
+                        && line.signature.equals(scan.dominant)
+                        && (line.next == null || line.next.kind == null)) {
+                    // Seguido de otro encabezado (titulo del documento, de una parte) no puede ser un capitulo.
                     doubtful.add(new HeadingCandidate(line.seq, line.text, StructureRole.TEXT,
                             "HEADING_WITHOUT_NUMBER", 0.5));
                 }
@@ -412,6 +418,11 @@ public final class StructureDetector {
             if (title == null && line.next != null && isSubtitle(line.next)) {
                 subtitle = line.next.seq;
                 title = line.next.text;
+            } else if (title == null && line.next != null && looksLikePlainTitle(line.next)) {
+                // Sin estilos (o en un PDF) el titulo no destaca: se toma por su forma y se avisa para revisarlo.
+                subtitle = line.next.seq;
+                title = line.next.text;
+                lineNotices.add(new SyncNotice("TITLE_FROM_NEXT_LINE", NoticeLevel.INFO, title, line.next.seq));
             }
             if (role == StructureRole.CHAPTER && line.kind != Kind.CHAPTER) {
                 lineNotices.add(SyncNotice.info("MARKED_BY_ADMIN", null));
@@ -436,6 +447,20 @@ public final class StructureDetector {
     private boolean isSubtitle(Line next) {
         return next.kind == null && next.text.length() <= settings.maxHeadingLength()
                 && (next.headingish || next.formatted || !SENTENCE_END.matcher(next.text).find() && next.pageBreak);
+    }
+
+    /**
+     * Una linea corta sin forma de oracion: empieza con mayuscula, sin puntuacion final ni raya de dialogo, y con pocas
+     * palabras ("El eco de una promesa").
+     */
+    private static boolean looksLikePlainTitle(Line next) {
+        String text = next.text.strip();
+        if (next.kind != null || text.isEmpty() || text.length() > PLAIN_TITLE_LENGTH
+                || !Character.isUpperCase(text.codePointAt(0)) || SENTENCE_END.matcher(text).find()
+                || PLAIN_TITLE_END.matcher(text).find()) {
+            return false;
+        }
+        return text.split("\\s+").length <= PLAIN_TITLE_WORDS;
     }
 
     // ---------------------------------------------------------------------------------------------- segunda pasada
