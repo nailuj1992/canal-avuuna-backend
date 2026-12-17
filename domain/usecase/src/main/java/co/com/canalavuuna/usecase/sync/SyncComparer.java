@@ -35,7 +35,7 @@ import java.util.UUID;
  * revision del relato se lee antes que sus libros y capitulos: si algo cambia entre medias, al aplicar no coincidira y
  * no se aplicara nada.
  */
-final class SyncComparer {
+public final class SyncComparer {
 
     private final BookRepository books;
     private final ChapterRepository chapters;
@@ -43,13 +43,23 @@ final class SyncComparer {
     private final SyncPlanWriter writer;
     private final Reconciler reconciler;
 
-    SyncComparer(BookRepository books, ChapterRepository chapters, RichTextCodec codec, SyncPlanWriter writer,
-                 SyncSettings settings) {
+    public SyncComparer(BookRepository books, ChapterRepository chapters, RichTextCodec codec, SyncPlanWriter writer,
+                        SyncSettings settings) {
         this.books = books;
         this.chapters = chapters;
         this.codec = codec;
         this.writer = writer;
         this.reconciler = new Reconciler(settings.matching());
+    }
+
+    /** Libros actuales del relato (para planear lo que se crea). */
+    List<Book> books(UUID storyId) {
+        return books.findByStory(storyId);
+    }
+
+    /** Capitulos actuales de un libro, sin su texto. */
+    List<co.com.canalavuuna.model.story.ChapterSummary> chapterSummaries(UUID bookId) {
+        return chapters.findSummariesByBook(bookId);
     }
 
     SyncAnalysis compare(UUID storyId, DetectedOutline outline, List<ChapterDraftContent> drafts,

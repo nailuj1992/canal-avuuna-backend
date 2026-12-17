@@ -14,7 +14,7 @@ public interface SyncPlanWriter {
     long currentRevision(UUID storyId);
 
     /**
-     * Aplica todo el plan en una transaccion, con la fila del relato bloqueada: si la revision ya no es la esperada, o
+     * Aplica el plan completo en una transaccion, con la fila del relato bloqueada: si la revision ya no es la esperada, o
      * si algun capitulo cambio de version o algun libro de fecha, no aplica nada.
      *
      * @throws co.com.canalavuuna.model.sync.exceptions.SyncException (stale) en ese caso

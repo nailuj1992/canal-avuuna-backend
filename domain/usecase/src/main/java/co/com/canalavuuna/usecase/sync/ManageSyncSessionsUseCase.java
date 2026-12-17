@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Sesiones de sincronizacion: crearlas, recibir el documento extraido por partes y sus imagenes (validando todo de
+ * Sesiones de sincronizacion: crearlas, recibir el documento extraido por partes y sus imagenes (validando cada parte de
  * nuevo), consultarlas y cancelarlas. Nada de esto toca los relatos.
  */
 public class ManageSyncSessionsUseCase {

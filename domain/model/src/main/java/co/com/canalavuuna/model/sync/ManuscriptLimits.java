@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  *
  * @param maxBlocks        bloques por documento
  * @param maxBlocksPerChunk bloques por envio
- * @param maxTextLength    caracteres de texto en todo el documento
+ * @param maxTextLength    caracteres de texto del documento entero
  * @param maxBlockText     caracteres de texto en un bloque
  * @param maxRunsPerBlock  trozos con formato por bloque
  * @param maxImages        imagenes por documento
@@ -56,61 +56,89 @@ public record ManuscriptLimits(int maxBlocks, int maxBlocksPerChunk, long maxTex
 
     private long checkBlock(ManuscriptBlock b) {
         if (b.type() == null) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has no type");
+            throw invalid(b, "has no type");
         }
+        long length = checkText(b);
+        checkList(b);
+        checkImage(b);
+        checkFormat(b);
+        return length;
+    }
+
+    private static SyncException invalid(ManuscriptBlock b, String problem) {
+        return SyncException.invalidManuscript("block " + b.seq() + " " + problem);
+    }
+
+    private long checkText(ManuscriptBlock b) {
         if (b.runs().size() > maxRunsPerBlock) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has too many text runs");
+            throw invalid(b, "has too many text runs");
         }
         long length = 0;
         for (ManuscriptRun run : b.runs()) {
             length += run.text().length();
             if (run.text().indexOf('\u0000') >= 0) {
-                throw SyncException.invalidManuscript("block " + b.seq() + " has invalid characters");
+                throw invalid(b, "has invalid characters");
             }
         }
         if (length > maxBlockText) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " is too long");
+            throw invalid(b, "is too long");
         }
         if (!b.isTextual() && !b.runs().isEmpty()) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " cannot have text");
+            throw invalid(b, "cannot have text");
         }
-        if (b.type() == BlockType.LIST_ITEM && (b.list() == null || b.list().level() < 0
-                || b.list().level() > MAX_LIST_LEVEL || (b.list().start() != null && b.list().start() < 0))) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has an invalid list");
+        return length;
+    }
+
+    private static void checkList(ManuscriptBlock b) {
+        if (b.type() != BlockType.LIST_ITEM) {
+            return;
         }
-        if (b.type() == BlockType.IMAGE) {
-            if (b.imageSha256() == null || !SHA256.matcher(b.imageSha256()).matches()) {
-                throw SyncException.invalidManuscript("block " + b.seq() + " has an invalid image reference");
+        ListInfo list = b.list();
+        if (list == null || list.level() < 0 || list.level() > MAX_LIST_LEVEL
+                || (list.start() != null && list.start() < 0)) {
+            throw invalid(b, "has an invalid list");
+        }
+    }
+
+    private static void checkImage(ManuscriptBlock b) {
+        if (b.type() != BlockType.IMAGE) {
+            if (b.imageSha256() != null) {
+                throw invalid(b, "cannot reference an image");
             }
-            if (b.imageAlt() != null && b.imageAlt().length() > MAX_ALT) {
-                throw SyncException.invalidManuscript("block " + b.seq() + " has a too long image description");
-            }
-        } else if (b.imageSha256() != null) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " cannot reference an image");
+            return;
         }
+        if (!isSha256(b.imageSha256())) {
+            throw invalid(b, "has an invalid image reference");
+        }
+        if (b.imageAlt() != null && b.imageAlt().length() > MAX_ALT) {
+            throw invalid(b, "has a too long image description");
+        }
+    }
+
+    private static void checkFormat(ManuscriptBlock b) {
         if (b.align() != null && !ALIGNMENTS.contains(b.align())) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has an invalid alignment");
+            throw invalid(b, "has an invalid alignment");
         }
         if (b.outlineLevel() != null && (b.outlineLevel() < 0 || b.outlineLevel() > 9)) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has an invalid outline level");
+            throw invalid(b, "has an invalid outline level");
         }
-        if (b.relativeSize() != null && (b.relativeSize().isNaN() || b.relativeSize() <= 0 || b.relativeSize() > 20)) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has an invalid font size");
+        Double size = b.relativeSize();
+        if (size != null && (size.isNaN() || size <= 0 || size > 20)) {
+            throw invalid(b, "has an invalid font size");
         }
         if (tooLong(b.styleId()) || tooLong(b.styleName())) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has a too long style name");
+            throw invalid(b, "has a too long style name");
         }
         if (b.anchor() != null && !ANCHOR.matcher(b.anchor()).matches()) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has an invalid anchor");
+            throw invalid(b, "has an invalid anchor");
         }
         if (b.page() != null && b.page() < 1) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has an invalid page");
+            throw invalid(b, "has an invalid page");
         }
         if (b.warnings().size() > MAX_WARNINGS || b.warnings().stream().anyMatch(w -> w == null
                 || !CODE.matcher(w).matches())) {
-            throw SyncException.invalidManuscript("block " + b.seq() + " has invalid warnings");
+            throw invalid(b, "has invalid warnings");
         }
-        return length;
     }
 
     private static boolean tooLong(String value) {

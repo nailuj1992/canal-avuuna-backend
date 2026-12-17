@@ -19,7 +19,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,68 +34,58 @@ public class TiptapRichTextCodec implements RichTextCodec {
 
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    /** El mismo criterio de palabra que el editor y el API. */
-    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+(?:['’\\-][\\p{L}\\p{N}]+)*");
-    private static final Pattern SCENE_BREAK = Pattern.compile("^\\s*([*#~·•—–\\-_=+]\\s*){1,7}$");
-    private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}&&[^\\n\\t]]|[\\uFFFE\\uFFFF]");
+    /** El mismo criterio de palabra que el editor y el API (cuantificadores posesivos: sin retroceso). */
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]++(?:['’\\-][\\p{L}\\p{N}]++)*+");
+    private static final Pattern SCENE_BREAK = Pattern.compile("^\\s*+([*#~·•—–\\-_=+]\\s*+){1,7}$");
+    private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\uFFFE\\uFFFF&&[^\\n\\t]]");
     private static final Pattern WARNING_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,39}");
     private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0\\u2007\\u202F]+");
     private static final Pattern IMAGE_PATH = Pattern.compile("[a-z0-9][a-z0-9/._-]{0,200}");
-    private static final Set<String> ALIGNMENTS = Set.of("center", "right", "justify");
+    private static final String TYPE = "type";
+    private static final String TEXT = "text";
+    private static final String CONTENT = "content";
+    private static final String ATTRS = "attrs";
+    private static final String MARKS = "marks";
+    private static final String PARAGRAPH = "paragraph";
+    private static final String HEADING = "heading";
+    private static final String IMAGE = "image";
+    private static final String HARD_BREAK = "hardBreak";
+    private static final String HORIZONTAL_RULE = "horizontalRule";
+    private static final String ORDERED_LIST = "orderedList";
+    private static final String BULLET_LIST = "bulletList";
+    private static final String CENTER = "center";
+    private static final Set<String> ALIGNMENTS = Set.of(CENTER, "right", "justify");
+    private static final Set<String> CONTAINERS = Set.of("blockquote", BULLET_LIST, ORDERED_LIST);
     private static final int MAX_ALT = 300;
     private static final int MAX_LIST_DEPTH = 6;
 
     // ------------------------------------------------------------------------------------------------ conversion
 
     @Override
-    public RenderedContent render(List<ManuscriptBlock> blocks, Function<String, String> imageUrl,
+    public RenderedContent render(List<ManuscriptBlock> blocks, UnaryOperator<String> imageUrl,
                                   String imageUrlPrefix) {
         Render render = new Render(imageUrl, imageUrlPrefix);
         int i = 0;
         while (i < blocks.size()) {
-            ManuscriptBlock block = blocks.get(i);
-            for (String warning : block.warnings()) {
-                if (WARNING_CODE.matcher(warning).matches()) {
-                    render.notices.add(SyncNotice.warning(warning, null, block.seq()));
-                }
-            }
-            switch (block.type()) {
-                case LIST_ITEM -> {
-                    int end = i;
-                    while (end < blocks.size() && blocks.get(end).type() == BlockType.LIST_ITEM) {
-                        end++;
-                    }
-                    render.lists(blocks.subList(i, end));
-                    i = end;
-                    continue;
-                }
-                case PARAGRAPH -> {
-                    if (block.quote()) {
-                        int end = i;
-                        while (end < blocks.size() && blocks.get(end).type() == BlockType.PARAGRAPH
-                                && blocks.get(end).quote()) {
-                            end++;
-                        }
-                        render.quote(blocks.subList(i, end));
-                        i = end;
-                        continue;
-                    }
-                    render.paragraph(block, render.content);
-                }
-                case IMAGE -> render.image(block);
-                case SCENE_BREAK -> render.rule();
-                case UNSUPPORTED -> render.notices.add(SyncNotice.warning("UNSUPPORTED_ELEMENT", null, block.seq()));
-                case PAGE_BREAK -> {
-                    // Un capitulo es una pagina: los saltos no se conservan.
-                }
-            }
-            i++;
+            i = render.block(blocks, i);
         }
         return render.finish();
     }
 
+    private static String typeOf(JsonNode node) {
+        return node.path(TYPE).asString("");
+    }
+
+    private static boolean isType(JsonNode node, String type) {
+        return type.equals(typeOf(node));
+    }
+
+    private static ObjectNode node(String type) {
+        return NODES.objectNode().put(TYPE, type);
+    }
+
     private static final class Render {
-        final Function<String, String> imageUrl;
+        final UnaryOperator<String> imageUrl;
         final String prefix;
         final ArrayNode content = NODES.arrayNode();
         final List<SyncNotice> notices = new ArrayList<>();
@@ -102,9 +93,50 @@ public class TiptapRichTextCodec implements RichTextCodec {
         final StringBuilder plain = new StringBuilder();
         int words;
 
-        Render(Function<String, String> imageUrl, String prefix) {
+        Render(UnaryOperator<String> imageUrl, String prefix) {
             this.imageUrl = imageUrl;
             this.prefix = prefix;
+        }
+
+        /** Convierte el bloque {@code i} (y los que van con el) y devuelve donde sigue. */
+        int block(List<ManuscriptBlock> blocks, int i) {
+            ManuscriptBlock block = blocks.get(i);
+            warnings(block);
+            switch (block.type()) {
+                case LIST_ITEM -> {
+                    int end = runEnd(blocks, i, b -> b.type() == BlockType.LIST_ITEM);
+                    lists(blocks.subList(i, end));
+                    return end;
+                }
+                case PARAGRAPH -> {
+                    if (block.quote()) {
+                        int end = runEnd(blocks, i, b -> b.type() == BlockType.PARAGRAPH && b.quote());
+                        quote(blocks.subList(i, end));
+                        return end;
+                    }
+                    paragraph(block, content);
+                }
+                case IMAGE -> image(block);
+                case SCENE_BREAK -> rule();
+                case UNSUPPORTED -> notices.add(SyncNotice.warning("UNSUPPORTED_ELEMENT", null, block.seq()));
+                case PAGE_BREAK -> {
+                    // Un capitulo es una pagina: los saltos no se conservan.
+                }
+            }
+            return i + 1;
+        }
+
+        private static int runEnd(List<ManuscriptBlock> blocks, int start, Predicate<ManuscriptBlock> same) {
+            int end = start;
+            while (end < blocks.size() && same.test(blocks.get(end))) {
+                end++;
+            }
+            return end;
+        }
+
+        private void warnings(ManuscriptBlock block) {
+            block.warnings().stream().filter(w -> WARNING_CODE.matcher(w).matches())
+                    .forEach(w -> notices.add(SyncNotice.warning(w, null, block.seq())));
         }
 
         void paragraph(ManuscriptBlock block, ArrayNode target) {
@@ -116,32 +148,31 @@ public class TiptapRichTextCodec implements RichTextCodec {
                 rule();
                 return;
             }
-            ObjectNode node = NODES.objectNode();
+            ObjectNode node;
             if (block.outlineLevel() != null && target == content) {
-                node.put("type", "heading");
-                ObjectNode attrs = node.putObject("attrs");
+                node = node(HEADING);
+                ObjectNode attrs = node.putObject(ATTRS);
                 attrs.put("level", block.outlineLevel() <= 1 ? 2 : 3);
                 align(block, attrs);
             } else {
-                node.put("type", "paragraph");
+                node = node(PARAGRAPH);
                 ObjectNode attrs = NODES.objectNode();
                 align(block, attrs);
                 if (!attrs.isEmpty()) {
-                    node.set("attrs", attrs);
+                    node.set(ATTRS, attrs);
                 }
             }
             ArrayNode inline = inline(block.runs());
             if (!inline.isEmpty()) {
-                node.set("content", inline);
+                node.set(CONTENT, inline);
             }
             target.add(node);
             line(text);
         }
 
         void quote(List<ManuscriptBlock> paragraphs) {
-            ObjectNode quote = NODES.objectNode();
-            quote.put("type", "blockquote");
-            ArrayNode inner = quote.putArray("content");
+            ObjectNode quote = node("blockquote");
+            ArrayNode inner = quote.putArray(CONTENT);
             for (ManuscriptBlock block : paragraphs) {
                 paragraph(block, inner);
             }
@@ -163,40 +194,51 @@ public class TiptapRichTextCodec implements RichTextCodec {
 
         private ObjectNode list(List<ManuscriptBlock> items, int[] index, int level) {
             ManuscriptBlock first = items.get(index[0]);
-            boolean ordered = first.list() != null && first.list().ordered();
-            ObjectNode list = NODES.objectNode();
-            list.put("type", ordered ? "orderedList" : "bulletList");
+            boolean ordered = ordered(first);
+            ObjectNode list = node(ordered ? ORDERED_LIST : BULLET_LIST);
             if (ordered && first.list().start() != null && first.list().start() > 1) {
-                list.putObject("attrs").put("start", first.list().start());
+                list.putObject(ATTRS).put("start", first.list().start());
             }
-            ArrayNode entries = list.putArray("content");
+            ArrayNode entries = list.putArray(CONTENT);
             ObjectNode lastItem = null;
-            while (index[0] < items.size()) {
+            while (index[0] < items.size() && belongs(items.get(index[0]), level, ordered, lastItem)) {
                 ManuscriptBlock item = items.get(index[0]);
                 int itemLevel = level(item);
-                boolean itemOrdered = item.list() != null && item.list().ordered();
-                if (itemLevel < level || (itemLevel == level && itemOrdered != ordered && lastItem != null)) {
-                    break;
-                }
                 if (itemLevel > level && lastItem != null) {
                     ObjectNode nested = list(items, index, itemLevel);
                     if (nested != null) {
-                        ((ArrayNode) lastItem.get("content")).add(nested);
+                        ((ArrayNode) lastItem.get(CONTENT)).add(nested);
                     }
-                    continue;
+                } else {
+                    lastItem = entry(item);
+                    entries.add(lastItem);
+                    index[0]++;
                 }
-                ObjectNode entry = NODES.objectNode();
-                entry.put("type", "listItem");
-                ArrayNode inner = entry.putArray("content");
-                paragraph(item, inner);
-                if (inner.isEmpty()) {
-                    inner.add(NODES.objectNode().put("type", "paragraph"));
-                }
-                entries.add(entry);
-                lastItem = entry;
-                index[0]++;
             }
             return entries.isEmpty() ? null : list;
+        }
+
+        /** Si el elemento sigue en esta lista (o en una anidada dentro de ella). */
+        private static boolean belongs(ManuscriptBlock item, int level, boolean ordered, ObjectNode lastItem) {
+            int itemLevel = level(item);
+            if (itemLevel < level) {
+                return false;
+            }
+            return itemLevel != level || ordered(item) == ordered || lastItem == null;
+        }
+
+        private ObjectNode entry(ManuscriptBlock item) {
+            ObjectNode entry = node("listItem");
+            ArrayNode inner = entry.putArray(CONTENT);
+            paragraph(item, inner);
+            if (inner.isEmpty()) {
+                inner.add(node(PARAGRAPH));
+            }
+            return entry;
+        }
+
+        private static boolean ordered(ManuscriptBlock item) {
+            return item.list() != null && item.list().ordered();
         }
 
         private static int level(ManuscriptBlock item) {
@@ -210,23 +252,21 @@ public class TiptapRichTextCodec implements RichTextCodec {
                 notices.add(SyncNotice.warning("IMAGE_SKIPPED", null, block.seq()));
                 return;
             }
-            ObjectNode node = NODES.objectNode();
-            node.put("type", "image");
-            ObjectNode attrs = node.putObject("attrs");
+            ObjectNode node = node(IMAGE);
+            ObjectNode attrs = node.putObject(ATTRS);
             attrs.put("src", url);
             String alt = block.imageAlt() == null ? null : clean(block.imageAlt()).strip();
             if (alt != null && !alt.isEmpty()) {
                 attrs.put("alt", alt.length() > MAX_ALT ? alt.substring(0, MAX_ALT) : alt);
             }
-            attrs.put("align", "center");
+            attrs.put("align", CENTER);
             content.add(node);
             images.add(url);
         }
 
         void rule() {
-            if (!content.isEmpty() && !"horizontalRule".equals(content.get(content.size() - 1).path("type")
-                    .asString(""))) {
-                content.add(NODES.objectNode().put("type", "horizontalRule"));
+            if (!content.isEmpty() && !isType(content.get(content.size() - 1), HORIZONTAL_RULE)) {
+                content.add(node(HORIZONTAL_RULE));
             }
         }
 
@@ -242,48 +282,52 @@ public class TiptapRichTextCodec implements RichTextCodec {
             ObjectNode previous = null;
             String previousMarks = null;
             for (ManuscriptRun run : runs) {
-                String text = clean(run.text()).replace('\t', ' ');
-                String[] lines = text.split("\n", -1);
+                String marks = marks(run);
+                String[] lines = clean(run.text()).replace('\t', ' ').split("\n", -1);
                 for (int l = 0; l < lines.length; l++) {
                     if (l > 0) {
-                        result.add(NODES.objectNode().put("type", "hardBreak"));
+                        result.add(node(HARD_BREAK));
                         previous = null;
                     }
-                    if (lines[l].isEmpty()) {
-                        continue;
+                    if (!lines[l].isEmpty()) {
+                        previous = appendText(result, previous, previous != null && marks.equals(previousMarks),
+                                lines[l], marks);
+                        previousMarks = marks;
                     }
-                    String marks = marks(run);
-                    if (previous != null && marks.equals(previousMarks)) {
-                        previous.put("text", previous.path("text").asString() + lines[l]);
-                        continue;
-                    }
-                    ObjectNode node = NODES.objectNode();
-                    node.put("type", "text");
-                    node.put("text", lines[l]);
-                    if (!marks.isEmpty()) {
-                        ArrayNode list = node.putArray("marks");
-                        for (String mark : marks.split(",")) {
-                            list.add(NODES.objectNode().put("type", mark));
-                        }
-                    }
-                    result.add(node);
-                    previous = node;
-                    previousMarks = marks;
                 }
             }
             // Sin saltos al principio ni al final.
-            while (!result.isEmpty() && "hardBreak".equals(result.get(0).path("type").asString(""))) {
+            while (!result.isEmpty() && isType(result.get(0), HARD_BREAK)) {
                 result.remove(0);
             }
-            while (!result.isEmpty() && "hardBreak".equals(result.get(result.size() - 1).path("type").asString(""))) {
+            while (!result.isEmpty() && isType(result.get(result.size() - 1), HARD_BREAK)) {
                 result.remove(result.size() - 1);
             }
             for (JsonNode node : result) {
-                if ("text".equals(node.path("type").asString(""))) {
-                    words += count(node.path("text").asString(""));
+                if (isType(node, TEXT)) {
+                    words += count(node.path(TEXT).asString(""));
                 }
             }
             return result;
+        }
+
+        /** Une el texto al anterior si tiene el mismo formato; si no, agrega un nodo nuevo. */
+        private static ObjectNode appendText(ArrayNode result, ObjectNode previous, boolean samePrevious,
+                                             String text, String marks) {
+            if (samePrevious) {
+                previous.put(TEXT, previous.path(TEXT).asString() + text);
+                return previous;
+            }
+            ObjectNode node = node(TEXT);
+            node.put(TEXT, text);
+            if (!marks.isEmpty()) {
+                ArrayNode list = node.putArray(MARKS);
+                for (String mark : marks.split(",")) {
+                    list.add(node(mark));
+                }
+            }
+            result.add(node);
+            return node;
         }
 
         private static String marks(ManuscriptRun run) {
@@ -311,15 +355,13 @@ public class TiptapRichTextCodec implements RichTextCodec {
         }
 
         RenderedContent finish() {
-            while (!content.isEmpty() && "horizontalRule".equals(content.get(content.size() - 1).path("type")
-                    .asString(""))) {
+            while (!content.isEmpty() && isType(content.get(content.size() - 1), HORIZONTAL_RULE)) {
                 content.remove(content.size() - 1);
             }
-            ObjectNode doc = NODES.objectNode();
-            doc.put("type", "doc");
-            ArrayNode body = doc.putArray("content");
+            ObjectNode doc = node("doc");
+            ArrayNode body = doc.putArray(CONTENT);
             if (content.isEmpty()) {
-                body.add(NODES.objectNode().put("type", "paragraph"));
+                body.add(node(PARAGRAPH));
             } else {
                 body.addAll(content);
             }
@@ -366,34 +408,18 @@ public class TiptapRichTextCodec implements RichTextCodec {
             if (!node.isObject()) {
                 return null;
             }
-            String type = node.path("type").asString("");
-            ObjectNode result = NODES.objectNode();
-            ObjectNode attrs = attrs(type, node.path("attrs"));
-            if ("text".equals(type)) {
-                String text = SPACES.matcher(node.path("text").asString("")).replaceAll(" ");
-                if (text.isEmpty()) {
-                    return null;
-                }
-                result.put("text", text);
-                TreeSet<String> marks = new TreeSet<>();
-                for (JsonNode mark : node.path("marks")) {
-                    marks.add(mark.path("type").asString(""));
-                }
-                if (!marks.isEmpty()) {
-                    ArrayNode list = result.putArray("marks");
-                    marks.forEach(m -> list.add(NODES.objectNode().put("type", m)));
-                }
-                result.put("type", type);
-                return result;
+            String type = typeOf(node);
+            if (TEXT.equals(type)) {
+                return canonicalText(node);
             }
-            if ("image".equals(type)) {
-                String src = node.path("attrs").path("src").asString("");
+            if (IMAGE.equals(type)) {
+                String src = node.path(ATTRS).path("src").asString("");
                 if (!src.isEmpty()) {
                     images.add(src);
                 }
             }
             ArrayNode children = NODES.arrayNode();
-            for (JsonNode child : node.path("content")) {
+            for (JsonNode child : node.path(CONTENT)) {
                 JsonNode c = canonical(child);
                 if (c != null) {
                     children.add(c);
@@ -401,35 +427,57 @@ public class TiptapRichTextCodec implements RichTextCodec {
             }
             mergeTexts(children);
             trimSpaces(children);
-            boolean textBlock = "paragraph".equals(type) || "heading".equals(type);
-            if (textBlock) {
-                StringBuilder line = new StringBuilder();
-                for (JsonNode child : children) {
-                    line.append("hardBreak".equals(child.path("type").asString("")) ? "\n"
-                            : child.path("text").asString(""));
-                }
-                if (!line.toString().isBlank()) {
-                    words += count(line.toString());
-                    if (!plain.isEmpty()) {
-                        plain.append('\n');
-                    }
-                    plain.append(line);
-                }
-                if (children.isEmpty() || children.valueStream().allMatch(
-                        c -> "hardBreak".equals(c.path("type").asString("")))) {
-                    return null;
-                }
-            }
-            if (attrs != null && !attrs.isEmpty()) {
-                result.set("attrs", attrs);
-            }
-            if (!children.isEmpty()) {
-                result.set("content", children);
-            } else if ("blockquote".equals(type) || "bulletList".equals(type) || "orderedList".equals(type)) {
+            if ((PARAGRAPH.equals(type) || HEADING.equals(type)) && !textBlock(children)) {
                 return null;
             }
-            result.put("type", type);
+            if (children.isEmpty() && CONTAINERS.contains(type)) {
+                return null;
+            }
+            ObjectNode result = NODES.objectNode();
+            ObjectNode attrs = attrs(type, node.path(ATTRS));
+            if (attrs != null && !attrs.isEmpty()) {
+                result.set(ATTRS, attrs);
+            }
+            if (!children.isEmpty()) {
+                result.set(CONTENT, children);
+            }
+            result.put(TYPE, type);
             return result;
+        }
+
+        private static JsonNode canonicalText(JsonNode node) {
+            String text = SPACES.matcher(node.path(TEXT).asString("")).replaceAll(" ");
+            if (text.isEmpty()) {
+                return null;
+            }
+            ObjectNode result = NODES.objectNode();
+            result.put(TEXT, text);
+            TreeSet<String> marks = new TreeSet<>();
+            for (JsonNode mark : node.path(MARKS)) {
+                marks.add(typeOf(mark));
+            }
+            if (!marks.isEmpty()) {
+                ArrayNode list = result.putArray(MARKS);
+                marks.forEach(m -> list.add(node(m)));
+            }
+            result.put(TYPE, TEXT);
+            return result;
+        }
+
+        /** Cuenta el texto de un parrafo o titulo; devuelve si se conserva (no esta vacio). */
+        private boolean textBlock(ArrayNode children) {
+            StringBuilder line = new StringBuilder();
+            for (JsonNode child : children) {
+                line.append(isType(child, HARD_BREAK) ? "\n" : child.path(TEXT).asString(""));
+            }
+            if (!line.toString().isBlank()) {
+                words += count(line.toString());
+                if (!plain.isEmpty()) {
+                    plain.append('\n');
+                }
+                plain.append(line);
+            }
+            return !children.valueStream().allMatch(c -> isType(c, HARD_BREAK));
         }
 
         /** Atributos en orden, sin nulos ni valores por defecto. */
@@ -440,65 +488,51 @@ public class TiptapRichTextCodec implements RichTextCodec {
             ObjectNode result = NODES.objectNode();
             new TreeSet<>(attrs.propertyNames()).forEach(name -> {
                 JsonNode value = attrs.get(name);
-                if (value == null || value.isNull()) {
-                    return;
+                if (value != null && !value.isNull() && !isDefault(type, name, value)) {
+                    result.set(name, value);
                 }
-                if ("textAlign".equals(name) && "left".equals(value.asString(""))) {
-                    return;
-                }
-                if ("image".equals(type) && "align".equals(name) && "center".equals(value.asString(""))) {
-                    return;
-                }
-                if ("orderedList".equals(type) && "start".equals(name) && value.asInt(1) == 1) {
-                    return;
-                }
-                result.set(name, value);
             });
             return result;
+        }
+
+        private static boolean isDefault(String type, String name, JsonNode value) {
+            return ("textAlign".equals(name) && "left".equals(value.asString("")))
+                    || (IMAGE.equals(type) && "align".equals(name) && CENTER.equals(value.asString("")))
+                    || (ORDERED_LIST.equals(type) && "start".equals(name) && value.asInt(1) == 1);
         }
 
         private static void mergeTexts(ArrayNode children) {
             for (int i = children.size() - 1; i > 0; i--) {
                 JsonNode a = children.get(i - 1);
                 JsonNode b = children.get(i);
-                if ("text".equals(a.path("type").asString("")) && "text".equals(b.path("type").asString(""))
-                        && a.path("marks").equals(b.path("marks"))) {
-                    ((ObjectNode) a).put("text", a.path("text").asString() + b.path("text").asString());
+                if (isType(a, TEXT) && isType(b, TEXT) && a.path(MARKS).equals(b.path(MARKS))) {
+                    ((ObjectNode) a).put(TEXT, a.path(TEXT).asString() + b.path(TEXT).asString());
                     children.remove(i);
                 }
             }
             for (JsonNode child : children) {
-                if ("text".equals(child.path("type").asString(""))) {
-                    ((ObjectNode) child).put("text", SPACES.matcher(child.path("text").asString()).replaceAll(" "));
+                if (isType(child, TEXT)) {
+                    ((ObjectNode) child).put(TEXT, SPACES.matcher(child.path(TEXT).asString()).replaceAll(" "));
                 }
             }
         }
 
         /** Los espacios al principio y al final de un parrafo no se ven. */
         private static void trimSpaces(ArrayNode children) {
-            if (children.isEmpty()) {
-                return;
+            if (!children.isEmpty() && isType(children.get(0), TEXT)) {
+                trimEdge(children, 0, children.get(0).path(TEXT).asString().stripLeading());
             }
-            JsonNode first = children.get(0);
-            if ("text".equals(first.path("type").asString(""))) {
-                String text = first.path("text").asString().stripLeading();
-                if (text.isEmpty()) {
-                    children.remove(0);
-                } else {
-                    ((ObjectNode) first).put("text", text);
-                }
+            int last = children.size() - 1;
+            if (last >= 0 && isType(children.get(last), TEXT)) {
+                trimEdge(children, last, children.get(last).path(TEXT).asString().stripTrailing());
             }
-            if (children.isEmpty()) {
-                return;
-            }
-            JsonNode last = children.get(children.size() - 1);
-            if ("text".equals(last.path("type").asString(""))) {
-                String text = last.path("text").asString().stripTrailing();
-                if (text.isEmpty()) {
-                    children.remove(children.size() - 1);
-                } else {
-                    ((ObjectNode) last).put("text", text);
-                }
+        }
+
+        private static void trimEdge(ArrayNode children, int index, String text) {
+            if (text.isEmpty()) {
+                children.remove(index);
+            } else {
+                ((ObjectNode) children.get(index)).put(TEXT, text);
             }
         }
     }

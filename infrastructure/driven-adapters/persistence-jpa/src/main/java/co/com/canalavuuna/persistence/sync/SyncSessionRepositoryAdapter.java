@@ -46,6 +46,7 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
     private static final String COLUMNS = "id, story_id, new_story_title, source_name, source_kind, source_size, "
             + "source_sha256, extractor_version, status, block_count, text_length, next_chunk, image_count, "
             + "image_bytes, base_revision, created_at, updated_at, expires_at";
+    private static final String SELECT_SESSION = "SELECT " + COLUMNS + " FROM sync.session ";
 
     private final JdbcClient jdbc;
 
@@ -75,7 +76,7 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
     @Override
     @Transactional(readOnly = true)
     public Optional<SyncSession> findById(UUID id) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM sync.session WHERE id = ?").param(id)
+        return jdbc.sql(SELECT_SESSION + "WHERE id = ?").param(id)
                 .query(SyncSessionRepositoryAdapter::session).optional();
     }
 
@@ -89,7 +90,7 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
     @Override
     @Transactional(readOnly = true)
     public List<SyncSession> findRecent(int limit) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM sync.session ORDER BY updated_at DESC LIMIT ?").param(limit)
+        return jdbc.sql(SELECT_SESSION + "ORDER BY updated_at DESC LIMIT ?").param(limit)
                 .query(SyncSessionRepositoryAdapter::session).list();
     }
 
@@ -262,7 +263,7 @@ public class SyncSessionRepositoryAdapter implements SyncSessionRepository {
     }
 
     private Optional<String> column(UUID sessionId, String column) {
-        return jdbc.sql("SELECT " + column + " FROM sync.session WHERE id = ?").param(sessionId)
+        return jdbc.sql(String.format("SELECT %s FROM sync.session WHERE id = ?", column)).param(sessionId)
                 .query((rs, n) -> Optional.ofNullable(rs.getString(1))).optional().flatMap(o -> o);
     }
 

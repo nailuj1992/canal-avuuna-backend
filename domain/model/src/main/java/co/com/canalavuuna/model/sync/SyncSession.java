@@ -85,8 +85,8 @@ public class SyncSession {
     }
 
     public void markAnalyzed(Long revision, Instant now) {
-        if (status != SyncStatus.UPLOADING && status != SyncStatus.ANALYZED) {
-            throw SyncException.wrongStep("the sync is " + status);
+        if (!status.isOpen()) {
+            throw wrongStep(null);
         }
         if (blockCount == 0) {
             throw SyncException.wrongStep("the document has not been sent");
@@ -104,7 +104,7 @@ public class SyncSession {
 
     public void cancel(Instant now) {
         if (!status.isOpen()) {
-            throw SyncException.wrongStep("the sync is " + status);
+            throw wrongStep(null);
         }
         status = SyncStatus.CANCELLED;
         touch(now);
@@ -112,8 +112,12 @@ public class SyncSession {
 
     public void requireStatus(SyncStatus expected) {
         if (status != expected) {
-            throw SyncException.wrongStep("the sync is " + status + ", expected " + expected);
+            throw wrongStep(expected);
         }
+    }
+
+    private SyncException wrongStep(SyncStatus expected) {
+        return SyncException.wrongStep("the sync is " + status + (expected == null ? "" : ", expected " + expected));
     }
 
     public void touch(Instant now) {

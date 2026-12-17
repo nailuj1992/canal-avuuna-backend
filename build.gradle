@@ -55,6 +55,8 @@ sonar {
         property "sonar.modules", "${modules.join(',')}"
         property "sonar.sources", "src,deployment,settings.gradle,main.gradle,build.gradle,${modules.collect { "${it}/build.gradle" }.join(',')}"
         property "sonar.exclusions", analysisExclusions.join(',')
+        // Las migraciones son de PostgreSQL: sin esto se analizan como PL/SQL de Oracle (p. ej. "usa VARCHAR2").
+        property "sonar.plsql.file.suffixes", ".pkb,.pks"
         property "sonar.coverage.exclusions", coverageExclusions.join(',')
         property "sonar.tests", "src/test"
         property "sonar.java.binaries", "**/build/classes/java/main"

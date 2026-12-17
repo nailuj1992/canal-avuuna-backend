@@ -1,15 +1,10 @@
 package co.com.canalavuuna.usecase.sync;
 
-import co.com.canalavuuna.model.image.StoryImage;
-import co.com.canalavuuna.model.image.gateways.ImageStorage;
-import co.com.canalavuuna.model.image.gateways.StoryImageRepository;
 import co.com.canalavuuna.model.shared.gateways.IdGenerator;
 import co.com.canalavuuna.model.story.Book;
 import co.com.canalavuuna.model.story.ChapterSummary;
 import co.com.canalavuuna.model.story.Story;
 import co.com.canalavuuna.model.story.StoryText;
-import co.com.canalavuuna.model.story.gateways.BookRepository;
-import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.model.story.gateways.StoryRepository;
 import co.com.canalavuuna.model.sync.ChapterDraftContent;
 import co.com.canalavuuna.model.sync.DetectedSection;
@@ -54,28 +49,21 @@ public class ApplyManuscriptSyncUseCase {
 
     private final SyncSessionRepository sessions;
     private final StoryRepository stories;
-    private final BookRepository books;
-    private final ChapterRepository chapters;
     private final SyncPlanWriter writer;
-    private final ImageStorage storage;
-    private final StoryImageRepository storyImages;
     private final IdGenerator ids;
     private final Clock clock;
     private final SyncImages images;
+    private final SyncComparer comparer;
 
-    public ApplyManuscriptSyncUseCase(SyncSessionRepository sessions, StoryRepository stories, BookRepository books,
-                                      ChapterRepository chapters, SyncPlanWriter writer, ImageStorage storage,
-                                      StoryImageRepository storyImages, IdGenerator ids, Clock clock) {
+    public ApplyManuscriptSyncUseCase(SyncSessionRepository sessions, StoryRepository stories, SyncPlanWriter writer,
+                                      IdGenerator ids, Clock clock, SyncImages images, SyncComparer comparer) {
         this.sessions = sessions;
         this.stories = stories;
-        this.books = books;
-        this.chapters = chapters;
         this.writer = writer;
-        this.storage = storage;
-        this.storyImages = storyImages;
         this.ids = ids;
         this.clock = clock;
-        this.images = new SyncImages(storage, storyImages);
+        this.images = images;
+        this.comparer = comparer;
     }
 
     public SyncReport apply(UUID sessionId) {
@@ -115,7 +103,7 @@ public class ApplyManuscriptSyncUseCase {
         }
 
         // Libros
-        List<Book> existingBooks = newStory == null ? books.findByStory(storyId) : List.of();
+        List<Book> existingBooks = newStory == null ? comparer.books(storyId) : List.of();
         Set<String> bookSlugs = existingBooks.stream().map(Book::getSlug).collect(Collectors.toCollection(HashSet::new));
         int nextBookPosition = existingBooks.stream().mapToInt(Book::getPosition).max().orElse(-1) + 1;
         Map<String, DetectedSection> sections = new HashMap<>();
@@ -123,17 +111,13 @@ public class ApplyManuscriptSyncUseCase {
         Map<String, UUID> bookIds = new HashMap<>();
         List<SyncPlan.BookCreation> newBooks = new ArrayList<>();
         List<SyncPlan.BookRename> renamed = new ArrayList<>();
-        for (SyncItem item : analysis.items()) {
-            if (item.kind() != ItemKind.BOOK || item.status() == ItemStatus.ABSENT) {
-                continue;
-            }
+        List<SyncItem> bookItems = analysis.items().stream()
+                .filter(item -> item.kind() == ItemKind.BOOK && item.status() != ItemStatus.ABSENT).toList();
+        for (SyncItem item : bookItems) {
             if (item.targetId() != null) {
                 bookIds.put(item.key(), item.targetId());
             }
-            if (!item.included()) {
-                continue;
-            }
-            if (item.status() == ItemStatus.NEW) {
+            if (item.included() && item.status() == ItemStatus.NEW) {
                 DetectedSection section = sections.get(item.key());
                 String title = bookTitle(section);
                 String slug = SyncText.uniqueSlug(SyncText.slugify(title, StoryText.MAX_SLUG), bookSlugs,
@@ -143,7 +127,7 @@ public class ApplyManuscriptSyncUseCase {
                 bookIds.put(item.key(), id);
                 newBooks.add(new SyncPlan.BookCreation(id, section.kind().bookKind(), title, slug,
                         nextBookPosition++));
-            } else if (item.status() == ItemStatus.MODIFIED) {
+            } else if (item.included() && item.status() == ItemStatus.MODIFIED) {
                 renamed.add(new SyncPlan.BookRename(item.targetId(), item.targetUpdatedAt(), item.title()));
             }
         }
@@ -155,10 +139,10 @@ public class ApplyManuscriptSyncUseCase {
         List<SyncPlan.ChapterCreation> newChapters = new ArrayList<>();
         List<SyncPlan.ChapterUpdate> updated = new ArrayList<>();
         Set<String> usedImages = new HashSet<>();
-        for (SyncItem item : included) {
-            if (item.kind() != ItemKind.CHAPTER) {
-                continue;
-            }
+        List<SyncItem> chapterItems = included.stream()
+                .filter(item -> item.kind() == ItemKind.CHAPTER
+                        && (item.status() == ItemStatus.NEW || item.status() == ItemStatus.MODIFIED)).toList();
+        for (SyncItem item : chapterItems) {
             ChapterDraftContent draft = drafts.get(item.key());
             if (draft == null || draft.content() == null) {
                 throw SyncException.unresolved("missing text for " + item.key());
@@ -177,7 +161,7 @@ public class ApplyManuscriptSyncUseCase {
                 nextPosition.put(bookId, position + 1);
                 newChapters.add(new SyncPlan.ChapterCreation(ids.newId(), bookId, draft.title(), slug,
                         draft.content(), draft.wordCount(), position));
-            } else if (item.status() == ItemStatus.MODIFIED) {
+            } else {
                 ChapterSummary current = summaries(item.targetBookId(), bookChapters).stream()
                         .filter(c -> c.id().equals(item.targetId())).findFirst()
                         .orElseThrow(() -> SyncException.stale("a chapter was moved or deleted"));
@@ -191,8 +175,6 @@ public class ApplyManuscriptSyncUseCase {
                 }
                 updated.add(new SyncPlan.ChapterUpdate(item.targetId(), item.targetVersion(), draft.title(), slug,
                         draft.content(), draft.wordCount()));
-            } else {
-                continue;
             }
             usedImages.addAll(draft.images());
         }
@@ -248,7 +230,7 @@ public class ApplyManuscriptSyncUseCase {
     }
 
     private List<ChapterSummary> summaries(UUID bookId, Map<UUID, List<ChapterSummary>> cache) {
-        return cache.computeIfAbsent(bookId, chapters::findSummariesByBook);
+        return cache.computeIfAbsent(bookId, comparer::chapterSummaries);
     }
 
     private Set<String> slugs(UUID bookId, Map<UUID, List<ChapterSummary>> cache, Map<UUID, Set<String>> slugs) {
@@ -261,22 +243,14 @@ public class ApplyManuscriptSyncUseCase {
         if (usedUrls.isEmpty()) {
             return 0;
         }
-        int uploaded = 0;
-        for (SyncImages.Planned image : images.plan(sessions.imageTypes(sessionId)).values()) {
-            if (image.uploaded() || !usedUrls.contains(image.url())) {
-                continue;
-            }
+        List<SyncImages.Planned> pending = images.plan(sessions.imageTypes(sessionId)).values().stream()
+                .filter(image -> !image.uploaded() && usedUrls.contains(image.url())).toList();
+        for (SyncImages.Planned image : pending) {
             StagedImage staged = sessions.findImage(sessionId, image.sha256())
                     .orElseThrow(() -> SyncException.invalidImage("missing image " + image.sha256()));
-            String url = storage.storeIfAbsent(image.path(), staged.data(), staged.contentType());
-            if (!url.equals(image.url())) {
-                throw new IllegalStateException("unexpected image address");
-            }
-            storyImages.saveIfAbsent(new StoryImage(ids.newId(), image.path(), url, staged.contentType(),
-                    staged.data().length, now, image.sha256()));
-            uploaded++;
+            images.upload(image, staged, now);
         }
-        return uploaded;
+        return pending.size();
     }
 
     private static SyncReport report(UUID storyId, boolean storyCreated, SyncAnalysis analysis, SyncPlan plan,

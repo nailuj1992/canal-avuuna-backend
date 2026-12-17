@@ -11,4 +11,15 @@ package co.com.canalavuuna.model.sync;
 public record SyncDecision(String itemKey, Boolean include, String matchTo, Boolean updateSlug) {
 
     public static final String NEW = "NEW";
+
+    /** Esta decision sobre una anterior del mismo elemento: lo que no indica, se conserva de la anterior. */
+    public SyncDecision over(SyncDecision older) {
+        if (older == null) {
+            return this;
+        }
+        Boolean keepInclude = include != null ? include : older.include();
+        String keepMatch = matchTo != null ? matchTo : older.matchTo();
+        Boolean keepSlug = updateSlug != null ? updateSlug : older.updateSlug();
+        return new SyncDecision(itemKey, keepInclude, keepMatch, keepSlug);
+    }
 }

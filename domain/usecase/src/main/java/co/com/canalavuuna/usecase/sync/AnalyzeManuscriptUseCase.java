@@ -1,10 +1,6 @@
 package co.com.canalavuuna.usecase.sync;
 
-import co.com.canalavuuna.model.image.gateways.ImageStorage;
-import co.com.canalavuuna.model.image.gateways.StoryImageRepository;
 import co.com.canalavuuna.model.story.ChapterDraft;
-import co.com.canalavuuna.model.story.gateways.BookRepository;
-import co.com.canalavuuna.model.story.gateways.ChapterRepository;
 import co.com.canalavuuna.model.sync.ChapterDraftContent;
 import co.com.canalavuuna.model.sync.DetectedOutline;
 import co.com.canalavuuna.model.sync.ItemKind;
@@ -20,7 +16,6 @@ import co.com.canalavuuna.model.sync.SyncSettings;
 import co.com.canalavuuna.model.sync.SyncStatus;
 import co.com.canalavuuna.model.sync.exceptions.SyncException;
 import co.com.canalavuuna.model.sync.gateways.RichTextCodec;
-import co.com.canalavuuna.model.sync.gateways.SyncPlanWriter;
 import co.com.canalavuuna.model.sync.gateways.SyncSessionRepository;
 
 import java.time.Clock;
@@ -50,15 +45,14 @@ public class AnalyzeManuscriptUseCase {
     private final SyncImages images;
     private final SyncComparer comparer;
 
-    public AnalyzeManuscriptUseCase(SyncSessionRepository sessions, BookRepository books, ChapterRepository chapters,
-                                    RichTextCodec codec, SyncPlanWriter writer, ImageStorage storage,
-                                    StoryImageRepository storyImages, SyncSettings settings, Clock clock) {
+    public AnalyzeManuscriptUseCase(SyncSessionRepository sessions, RichTextCodec codec, SyncSettings settings,
+                                    Clock clock, SyncImages images, SyncComparer comparer) {
         this.sessions = sessions;
         this.codec = codec;
         this.settings = settings;
         this.clock = clock;
-        this.images = new SyncImages(storage, storyImages);
-        this.comparer = new SyncComparer(books, chapters, codec, writer, settings);
+        this.images = images;
+        this.comparer = comparer;
     }
 
     /**
@@ -136,11 +130,7 @@ public class AnalyzeManuscriptUseCase {
         sessions.findDecisions(sessionId).forEach(d -> merged.put(d.itemKey(), d));
         validateDecisions(decisions, previous);
         for (SyncDecision decision : decisions) {
-            SyncDecision old = merged.get(decision.itemKey());
-            merged.put(decision.itemKey(), old == null ? decision : new SyncDecision(decision.itemKey(),
-                    decision.include() != null ? decision.include() : old.include(),
-                    decision.matchTo() != null ? decision.matchTo() : old.matchTo(),
-                    decision.updateSlug() != null ? decision.updateSlug() : old.updateSlug()));
+            merged.put(decision.itemKey(), decision.over(merged.get(decision.itemKey())));
         }
         List<SyncDecision> all = List.copyOf(merged.values());
         sessions.saveDecisions(sessionId, all);

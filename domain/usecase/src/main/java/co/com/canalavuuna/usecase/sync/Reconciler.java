@@ -79,6 +79,9 @@ public final class Reconciler {
     public static final String DRAFT = "DRAFT";
     /** Aviso de un elemento que el administrador decidio no aplicar. */
     public static final String EXCLUDED_BY_ADMIN = "EXCLUDED_BY_ADMIN";
+    private static final String SURE = "SURE";
+    private static final String OTHER_BOOK = "OTHER_BOOK";
+    private static final String MATCHED_BY_ADMIN = "MATCHED_BY_ADMIN";
 
     private final MatchingThresholds t;
 
@@ -152,75 +155,94 @@ public final class Reconciler {
         for (DocBook section : doc) {
             BookMatch match = new BookMatch();
             result.put(section.key(), match);
-            SyncDecision decision = decisions.get(section.key());
-            if (decision == null || decision.matchTo() == null) {
-                continue;
-            }
-            if (SyncDecision.NEW.equals(decision.matchTo())) {
-                match.forcedNew = true;
-            } else {
-                UUID id = UUID.fromString(decision.matchTo());
-                web.stream().filter(b -> b.id().equals(id) && b.kind() == section.kind().bookKind()
-                        && !reserved.contains(id)).findFirst().ifPresent(b -> {
-                            match.target = b;
-                            match.byAdmin = true;
-                            reserved.add(id);
-                        });
-            }
+            applyBookDecision(section, match, decisions.get(section.key()), web, reserved);
         }
         Map<UUID, List<String>> claims = new HashMap<>();
         for (DocBook section : doc) {
             BookMatch match = result.get(section.key());
-            if (match.target != null || match.forcedNew) {
-                continue;
+            if (match.target == null && !match.forcedNew) {
+                autoMatchBook(section, match, web, reserved);
             }
-            List<WebBook> sameKind = web.stream().filter(b -> b.kind() == section.kind().bookKind()
-                    && !reserved.contains(b.id())).toList();
-            if (section.kind() != SectionKind.BOOK) {
-                // Prologo y epilogo son unicos en un relato.
-                if (!sameKind.isEmpty()) {
-                    match.target = sameKind.getFirst();
-                    claims.computeIfAbsent(match.target.id(), k -> new ArrayList<>()).add(section.key());
-                }
-                continue;
-            }
-            List<WebBook> sure = new ArrayList<>();
-            for (WebBook book : sameKind) {
-                double title = section.title() == null ? 0 : SyncText.titleSimilarity(section.title(), book.title());
-                boolean number = section.number() != null && section.number() == book.number();
-                double content = bookContent(section, book);
-                boolean isSure = (number && title >= SURE_TITLE) || (title >= SURE_TITLE
-                        && content >= BOOK_CONTENT_WITH_TITLE) || content >= BOOK_CONTENT_SURE;
-                boolean reasonable = number || title >= BOOK_REASONABLE_TITLE || content >= t.candidateContent();
-                if (isSure) {
-                    sure.add(book);
-                }
-                if (isSure || reasonable) {
-                    match.candidates.add(new MatchCandidate(book.id(), book.title(), null, null,
-                            combined(content, title, number), content, title, number,
-                            isSure ? "SURE" : number && title < BOOK_REASONABLE_TITLE ? "NUMBER_ONLY"
-                                    : "PARTIAL"));
-                }
-            }
-            match.candidates.sort(Comparator.comparingDouble(MatchCandidate::score).reversed());
-            if (sure.size() == 1) {
-                match.target = sure.getFirst();
+            if (match.target != null && !match.byAdmin) {
                 claims.computeIfAbsent(match.target.id(), k -> new ArrayList<>()).add(section.key());
-            } else if (!match.candidates.isEmpty()) {
-                match.conflict = true;
             }
         }
         // Dos libros del documento no pueden ser el mismo de la web.
-        claims.forEach((id, keys) -> {
-            if (keys.size() > 1) {
-                keys.forEach(k -> {
-                    BookMatch m = result.get(k);
-                    m.target = null;
-                    m.conflict = true;
-                });
-            }
+        claims.values().stream().filter(keys -> keys.size() > 1).flatMap(List::stream).forEach(k -> {
+            BookMatch m = result.get(k);
+            m.target = null;
+            m.conflict = true;
         });
         return result;
+    }
+
+    private static void applyBookDecision(DocBook section, BookMatch match, SyncDecision decision, List<WebBook> web,
+                                          Set<UUID> reserved) {
+        if (decision == null || decision.matchTo() == null) {
+            return;
+        }
+        if (SyncDecision.NEW.equals(decision.matchTo())) {
+            match.forcedNew = true;
+            return;
+        }
+        UUID id = UUID.fromString(decision.matchTo());
+        web.stream().filter(b -> b.id().equals(id) && b.kind() == section.kind().bookKind()
+                && !reserved.contains(id)).findFirst().ifPresent(b -> {
+                    match.target = b;
+                    match.byAdmin = true;
+                    reserved.add(id);
+                });
+    }
+
+    /** Empareja un libro sin decision: el prologo y el epilogo con el suyo; los libros solo si es seguro. */
+    private void autoMatchBook(DocBook section, BookMatch match, List<WebBook> web, Set<UUID> reserved) {
+        List<WebBook> sameKind = web.stream().filter(b -> b.kind() == section.kind().bookKind()
+                && !reserved.contains(b.id())).toList();
+        if (section.kind() != SectionKind.BOOK) {
+            // Prologo y epilogo son unicos en un relato.
+            match.target = sameKind.isEmpty() ? null : sameKind.getFirst();
+            return;
+        }
+        List<WebBook> sure = new ArrayList<>();
+        for (WebBook book : sameKind) {
+            MatchCandidate candidate = bookCandidate(section, book);
+            if (candidate == null) {
+                continue;
+            }
+            match.candidates.add(candidate);
+            if (SURE.equals(candidate.reason())) {
+                sure.add(book);
+            }
+        }
+        match.candidates.sort(Comparator.comparingDouble(MatchCandidate::score).reversed());
+        if (sure.size() == 1) {
+            match.target = sure.getFirst();
+        } else if (!match.candidates.isEmpty()) {
+            match.conflict = true;
+        }
+    }
+
+    /** El libro de la web como candidato (null si no se parece lo bastante). */
+    private MatchCandidate bookCandidate(DocBook section, WebBook book) {
+        double title = section.title() == null ? 0 : SyncText.titleSimilarity(section.title(), book.title());
+        boolean number = section.number() != null && section.number() == book.number();
+        double content = bookContent(section, book);
+        boolean isSure = (number && title >= SURE_TITLE) || (title >= SURE_TITLE
+                && content >= BOOK_CONTENT_WITH_TITLE) || content >= BOOK_CONTENT_SURE;
+        boolean reasonable = number || title >= BOOK_REASONABLE_TITLE || content >= t.candidateContent();
+        if (!isSure && !reasonable) {
+            return null;
+        }
+        String reason;
+        if (isSure) {
+            reason = SURE;
+        } else if (number && title < BOOK_REASONABLE_TITLE) {
+            reason = "NUMBER_ONLY";
+        } else {
+            reason = "PARTIAL";
+        }
+        return new MatchCandidate(book.id(), book.title(), null, null, combined(content, title, number), content,
+                title, number, reason);
     }
 
     /** Fraccion de los capitulos del libro del documento cuyo texto aparece en el libro de la web. */
@@ -228,20 +250,20 @@ public final class Reconciler {
         int measured = 0;
         int found = 0;
         for (DocChapter chapter : section.chapters()) {
-            if (chapter.words() < t.minWordsForContent()) {
-                continue;
-            }
-            measured++;
-            for (WebChapter web : book.chapters()) {
-                if (web.words() >= t.minWordsForContent()
-                        && chapter.fingerprint().estimate(web.fingerprint()) >= PREFILTER
-                        && chapter.fingerprint().similarity(web.fingerprint()) >= BOOK_CHAPTER_MATCH) {
+            if (chapter.words() >= t.minWordsForContent()) {
+                measured++;
+                if (book.chapters().stream().anyMatch(web -> sameText(chapter, web))) {
                     found++;
-                    break;
                 }
             }
         }
         return measured == 0 ? 0 : (double) found / measured;
+    }
+
+    private boolean sameText(DocChapter chapter, WebChapter web) {
+        return web.words() >= t.minWordsForContent()
+                && chapter.fingerprint().estimate(web.fingerprint()) >= PREFILTER
+                && chapter.fingerprint().similarity(web.fingerprint()) >= BOOK_CHAPTER_MATCH;
     }
 
     private SyncItem bookItem(DocBook section, BookMatch match, Map<UUID, WebBook> webBooks, SyncDecision decision) {
@@ -252,29 +274,39 @@ public final class Reconciler {
             notices.add(SyncNotice.info(EXCLUDED_BY_ADMIN, null));
         }
         if (match.byAdmin) {
-            notices.add(SyncNotice.info("MATCHED_BY_ADMIN", null));
+            notices.add(SyncNotice.info(MATCHED_BY_ADMIN, null));
         }
         if (match.target != null) {
-            WebBook target = match.target;
-            boolean rename = section.kind() == SectionKind.BOOK && section.title() != null
-                    && !section.title().strip().equals(target.title())
-                    && !SyncText.normalize(section.title()).equals(SyncText.normalize(target.title()));
-            if (section.kind() != SectionKind.BOOK && section.title() != null
-                    && !SyncText.normalize(section.title()).equals(SyncText.normalize(target.title()))) {
-                notices.add(SyncNotice.info("SPECIAL_BOOK_TITLE_KEPT", section.title()));
-            }
-            ItemStatus status = rename ? ItemStatus.MODIFIED : ItemStatus.UNCHANGED;
-            SyncChanges changes = new SyncChanges(target.title(), rename ? title : target.title(), null, null, 0, 0,
-                    false, 0, 0, 0);
-            return new SyncItem(section.key(), ItemKind.BOOK, status, null, title, section.number(), target.id(),
-                    target.title(), null, null, target.updatedAt(), null, match.candidates,
-                    rename && include && !hasError(notices), false, changes, notices);
+            return matchedBookItem(section, match, title, include, notices);
         }
         if (match.conflict) {
             notices.add(SyncNotice.warning("BOOK_AMBIGUOUS", null));
             return new SyncItem(section.key(), ItemKind.BOOK, ItemStatus.CONFLICT, null, title, section.number(),
                     null, null, null, null, null, null, match.candidates, false, false, null, notices);
         }
+        return newBookItem(section, match, webBooks, title, include, notices);
+    }
+
+    private static SyncItem matchedBookItem(DocBook section, BookMatch match, String title, boolean include,
+                                            List<SyncNotice> notices) {
+        WebBook target = match.target;
+        boolean differs = section.title() != null
+                && !SyncText.normalize(section.title()).equals(SyncText.normalize(target.title()));
+        // Solo los libros se renombran; el prologo y el epilogo conservan su titulo.
+        boolean rename = section.kind() == SectionKind.BOOK && differs;
+        if (section.kind() != SectionKind.BOOK && differs) {
+            notices.add(SyncNotice.info("SPECIAL_BOOK_TITLE_KEPT", section.title()));
+        }
+        ItemStatus status = rename ? ItemStatus.MODIFIED : ItemStatus.UNCHANGED;
+        SyncChanges changes = new SyncChanges(target.title(), rename ? title : target.title(), null, null, 0, 0,
+                false, 0, 0, 0);
+        return new SyncItem(section.key(), ItemKind.BOOK, status, null, title, section.number(), target.id(),
+                target.title(), null, null, target.updatedAt(), null, match.candidates,
+                rename && include && !hasError(notices), false, changes, notices);
+    }
+
+    private static SyncItem newBookItem(DocBook section, BookMatch match, Map<UUID, WebBook> webBooks, String title,
+                                        boolean include, List<SyncNotice> notices) {
         if (match.forcedNew) {
             notices.add(SyncNotice.info("CREATED_BY_ADMIN", null));
         }
@@ -282,12 +314,10 @@ public final class Reconciler {
                 .anyMatch(b -> b.kind() == section.kind().bookKind())) {
             notices.add(SyncNotice.error("SPECIAL_BOOK_EXISTS", null));
         }
-        if (title.length() > StoryText.MAX_TITLE) {
-            title = title.substring(0, StoryText.MAX_TITLE).strip();
-        }
-        SyncChanges changes = new SyncChanges(null, title, null, SyncText.slugify(title, StoryText.MAX_SLUG), 0, 0,
+        String name = title.length() > StoryText.MAX_TITLE ? title.substring(0, StoryText.MAX_TITLE).strip() : title;
+        SyncChanges changes = new SyncChanges(null, name, null, SyncText.slugify(name, StoryText.MAX_SLUG), 0, 0,
                 false, 0, 0, 0);
-        return new SyncItem(section.key(), ItemKind.BOOK, ItemStatus.NEW, null, title, section.number(), null, null,
+        return new SyncItem(section.key(), ItemKind.BOOK, ItemStatus.NEW, null, name, section.number(), null, null,
                 null, null, null, null, match.candidates, include && !hasError(notices), false, changes, notices);
     }
 
@@ -318,125 +348,169 @@ public final class Reconciler {
 
     private ChapterResult matchChapters(DocBook section, BookMatch match, SyncItem bookItem, List<WebBook> web,
                                         Map<UUID, WebChapter> webChapters, Map<String, SyncDecision> decisions) {
-        ChapterResult result = new ChapterResult();
-        WebBook book = match.target;
-        List<WebChapter> pool = book == null ? List.of() : book.chapters();
-        List<WebChapter> elsewhere = web.stream().filter(b -> book == null || !b.id().equals(book.id()))
-                .flatMap(b -> b.chapters().stream()).toList();
-        Map<String, WebChapter> assigned = new HashMap<>();
-        Map<String, String> adminChoice = new HashMap<>();
-        Set<UUID> taken = new HashSet<>();
-        Map<String, List<SyncNotice>> extra = new HashMap<>();
-        Map<String, List<MatchCandidate>> candidates = new HashMap<>();
-        Set<String> conflicts = new HashSet<>();
+        ChapterMatcher matcher = new ChapterMatcher(section, match.target, bookItem, web, decisions);
+        matcher.applyDecisions();
+        matcher.scorePairs();
+        matcher.applyAnchors(webChapters);
+        matcher.assignSure();
+        matcher.detectSplitsAndMerges();
+        matcher.collectCandidates();
+        return matcher.items();
+    }
 
-        // 1) Decisiones del administrador (solo con el libro ya emparejado: mover capitulos entre libros es
-        //    reorganizar, que no esta en esta version).
-        for (DocChapter chapter : section.chapters()) {
-            SyncDecision decision = decisions.get(chapter.key());
-            if (decision == null || decision.matchTo() == null || book == null) {
-                continue;
+    /** Empareja los capitulos de un libro del documento con los de su libro en la web, por pasos. */
+    private final class ChapterMatcher {
+        final DocBook section;
+        final WebBook book;
+        final SyncItem bookItem;
+        final Map<String, SyncDecision> decisions;
+        final List<WebChapter> pool;
+        final List<WebChapter> elsewhere;
+        final Map<String, WebChapter> assigned = new HashMap<>();
+        final Map<String, String> adminChoice = new HashMap<>();
+        final Set<UUID> taken = new HashSet<>();
+        final Map<String, List<SyncNotice>> extra = new HashMap<>();
+        final Map<String, List<MatchCandidate>> candidates = new HashMap<>();
+        final Set<String> conflicts = new HashSet<>();
+        final List<Pair> pairs = new ArrayList<>();
+        final ChapterResult result = new ChapterResult();
+        int lastMatchedNumber;
+
+        ChapterMatcher(DocBook section, WebBook book, SyncItem bookItem, List<WebBook> web,
+                       Map<String, SyncDecision> decisions) {
+            this.section = section;
+            this.book = book;
+            this.bookItem = bookItem;
+            this.decisions = decisions;
+            this.pool = book == null ? List.of() : book.chapters();
+            this.elsewhere = web.stream().filter(b -> book == null || !b.id().equals(book.id()))
+                    .flatMap(b -> b.chapters().stream()).toList();
+        }
+
+        private void note(String key, SyncNotice notice) {
+            extra.computeIfAbsent(key, k -> new ArrayList<>()).add(notice);
+        }
+
+        /**
+         * 1) Decisiones del administrador (solo con el libro ya emparejado: mover capitulos entre libros es
+         * reorganizar, que no esta en esta version).
+         */
+        void applyDecisions() {
+            if (book == null) {
+                return;
             }
-            if (SyncDecision.NEW.equals(decision.matchTo())) {
-                adminChoice.put(chapter.key(), SyncDecision.NEW);
-                continue;
-            }
-            UUID id = UUID.fromString(decision.matchTo());
-            Optional<WebChapter> target = pool.stream().filter(c -> c.id().equals(id)).findFirst();
-            if (target.isPresent() && taken.add(id)) {
-                assigned.put(chapter.key(), target.get());
-                adminChoice.put(chapter.key(), id.toString());
+            for (DocChapter chapter : section.chapters()) {
+                SyncDecision decision = decisions.get(chapter.key());
+                String choice = decision == null ? null : decision.matchTo();
+                if (SyncDecision.NEW.equals(choice)) {
+                    adminChoice.put(chapter.key(), SyncDecision.NEW);
+                } else if (choice != null) {
+                    UUID id = UUID.fromString(choice);
+                    Optional<WebChapter> target = pool.stream().filter(c -> c.id().equals(id)).findFirst();
+                    if (target.isPresent() && taken.add(id)) {
+                        assigned.put(chapter.key(), target.get());
+                        adminChoice.put(chapter.key(), id.toString());
+                    }
+                }
             }
         }
 
-        // 2) Puntuaciones de todos los pares del libro.
-        List<Pair> pairs = new ArrayList<>();
-        for (DocChapter chapter : section.chapters()) {
-            for (WebChapter candidate : pool) {
-                pairs.add(pair(chapter, candidate, true));
+        /** 2) Puntuaciones de todos los pares del libro. */
+        void scorePairs() {
+            for (DocChapter chapter : section.chapters()) {
+                for (WebChapter candidate : pool) {
+                    pairs.add(pair(chapter, candidate, true));
+                }
             }
         }
 
-        // 3) Identificador persistente del documento.
-        for (DocChapter chapter : section.chapters()) {
-            if (chapter.anchor() == null || adminChoice.containsKey(chapter.key())) {
-                continue;
-            }
+        /** 3) Identificador persistente del documento. */
+        void applyAnchors(Map<UUID, WebChapter> webChapters) {
+            section.chapters().stream()
+                    .filter(c -> c.anchor() != null && !adminChoice.containsKey(c.key()))
+                    .forEach(chapter -> applyAnchor(chapter, webChapters));
+        }
+
+        private void applyAnchor(DocChapter chapter, Map<UUID, WebChapter> webChapters) {
             UUID id = UUID.fromString(chapter.anchor().substring(3));
             WebChapter target = webChapters.get(id);
             if (target == null) {
-                extra.computeIfAbsent(chapter.key(), k -> new ArrayList<>())
-                        .add(SyncNotice.warning("ANCHOR_UNKNOWN", chapter.anchor()));
+                note(chapter.key(), SyncNotice.warning("ANCHOR_UNKNOWN", chapter.anchor()));
             } else if (book != null && target.bookId().equals(book.id()) && taken.add(id)) {
                 assigned.put(chapter.key(), target);
-                extra.computeIfAbsent(chapter.key(), k -> new ArrayList<>())
-                        .add(SyncNotice.info("MATCHED_BY_ANCHOR", null));
+                note(chapter.key(), SyncNotice.info("MATCHED_BY_ANCHOR", null));
             } else {
                 conflicts.add(chapter.key());
-                candidates.put(chapter.key(), List.of(candidate(pair(chapter, target), "OTHER_BOOK")));
+                candidates.put(chapter.key(), List.of(candidate(pair(chapter, target), OTHER_BOOK)));
             }
         }
 
-        // 4) Emparejamientos seguros, del mas fuerte al mas debil, cada uno una sola vez.
-        if (book != null) {
-            List<Pair> sure = pairs.stream().filter(this::isSure)
+        /** 4) Emparejamientos seguros, del mas fuerte al mas debil, cada uno una sola vez. */
+        void assignSure() {
+            if (book == null) {
+                return;
+            }
+            pairs.stream().filter(Reconciler.this::isSure)
                     .filter(p -> hasMargin(p, pairs))
-                    .sorted(Comparator.comparingDouble(Pair::score).reversed()).toList();
-            for (Pair p : sure) {
-                if (!assigned.containsKey(p.doc().key()) && !conflicts.contains(p.doc().key())
-                        && !adminChoice.containsKey(p.doc().key()) && taken.add(p.web().id())) {
-                    assigned.put(p.doc().key(), p.web());
-                }
-            }
+                    .sorted(Comparator.comparingDouble(Pair::score).reversed())
+                    .forEach(p -> {
+                        if (isOpen(p.doc().key()) && taken.add(p.web().id())) {
+                            assigned.put(p.doc().key(), p.web());
+                        }
+                    });
         }
 
-        // 5) Divisiones y fusiones: todos los implicados quedan en conflicto (salvo decision del administrador).
-        for (WebChapter target : pool) {
-            List<DocChapter> parts = section.chapters().stream()
-                    .filter(c -> !adminChoice.containsKey(c.key()) && c.words() >= t.minWordsForContent())
-                    .filter(c -> c.fingerprint().containedIn(target.fingerprint()) >= t.splitContainment())
-                    .toList();
-            if (parts.size() >= 2) {
-                for (DocChapter part : parts) {
-                    unassign(part.key(), assigned, taken);
-                    conflicts.add(part.key());
-                    extra.computeIfAbsent(part.key(), k -> new ArrayList<>())
-                            .add(SyncNotice.warning("POSSIBLE_SPLIT", target.title()));
+        private boolean isOpen(String key) {
+            return !assigned.containsKey(key) && !conflicts.contains(key) && !adminChoice.containsKey(key);
+        }
+
+        /** 5) Divisiones y fusiones: todos los implicados quedan en conflicto (salvo decision del administrador). */
+        void detectSplitsAndMerges() {
+            for (WebChapter target : pool) {
+                List<DocChapter> parts = section.chapters().stream()
+                        .filter(c -> !adminChoice.containsKey(c.key()) && c.words() >= t.minWordsForContent())
+                        .filter(c -> c.fingerprint().containedIn(target.fingerprint()) >= t.splitContainment())
+                        .toList();
+                if (parts.size() >= 2) {
+                    parts.forEach(part -> toConflict(part.key(), SyncNotice.warning("POSSIBLE_SPLIT",
+                            target.title())));
                 }
             }
+            section.chapters().stream()
+                    .filter(c -> !adminChoice.containsKey(c.key()) && c.words() >= t.minWordsForContent())
+                    .forEach(this::detectMerge);
         }
-        for (DocChapter chapter : section.chapters()) {
-            if (adminChoice.containsKey(chapter.key()) || chapter.words() < t.minWordsForContent()) {
-                continue;
-            }
+
+        private void detectMerge(DocChapter chapter) {
             List<WebChapter> merged = pool.stream().filter(w -> w.words() >= t.minWordsForContent())
                     .filter(w -> w.fingerprint().containedIn(chapter.fingerprint()) >= t.splitContainment())
                     .toList();
             if (merged.size() >= 2) {
-                unassign(chapter.key(), assigned, taken);
-                conflicts.add(chapter.key());
-                extra.computeIfAbsent(chapter.key(), k -> new ArrayList<>()).add(SyncNotice.warning(
-                        "POSSIBLE_MERGE", String.join(", ", merged.stream().map(WebChapter::title).toList())));
+                toConflict(chapter.key(), SyncNotice.warning("POSSIBLE_MERGE",
+                        String.join(", ", merged.stream().map(WebChapter::title).toList())));
             }
         }
 
-        // 6) Lo que queda: con un candidato razonable es conflicto; sin ninguno, nuevo.
-        for (DocChapter chapter : section.chapters()) {
-            if (assigned.containsKey(chapter.key()) && !conflicts.contains(chapter.key())) {
-                continue;
-            }
+        private void toConflict(String key, SyncNotice notice) {
+            unassign(key, assigned, taken);
+            conflicts.add(key);
+            note(key, notice);
+        }
+
+        /** 6) Lo que queda: con un candidato razonable es conflicto; sin ninguno, nuevo. */
+        void collectCandidates() {
+            section.chapters().stream()
+                    .filter(c -> !assigned.containsKey(c.key()) || conflicts.contains(c.key()))
+                    .forEach(this::collectCandidates);
+        }
+
+        private void collectCandidates(DocChapter chapter) {
             List<MatchCandidate> list = new ArrayList<>(candidates.getOrDefault(chapter.key(), List.of()));
-            for (Pair p : pairs) {
-                if (p.doc() == chapter && isReasonable(p)) {
-                    list.add(candidate(p, reasonOf(p)));
-                }
-            }
-            for (WebChapter other : elsewhere) {
-                Pair p = pair(chapter, other);
-                if (p.reliable() && p.content() >= t.matchContent()) {
-                    list.add(candidate(p, "OTHER_BOOK"));
-                }
-            }
+            pairs.stream().filter(p -> p.doc() == chapter && isReasonable(p))
+                    .forEach(p -> list.add(candidate(p, reasonOf(p))));
+            elsewhere.stream().map(other -> pair(chapter, other))
+                    .filter(p -> p.reliable() && p.content() >= t.matchContent())
+                    .forEach(p -> list.add(candidate(p, OTHER_BOOK)));
             list.sort(Comparator.comparingDouble(MatchCandidate::score).reversed());
             candidates.put(chapter.key(), dedupe(list));
             if (!list.isEmpty()) {
@@ -444,9 +518,13 @@ public final class Reconciler {
             }
         }
 
-        // 7) Elementos.
-        int lastMatchedNumber = 0;
-        for (DocChapter chapter : section.chapters()) {
+        /** 7) Elementos. */
+        ChapterResult items() {
+            section.chapters().forEach(chapter -> result.items.add(item(chapter)));
+            return result;
+        }
+
+        private SyncItem item(DocChapter chapter) {
             SyncDecision decision = decisions.get(chapter.key());
             boolean include = decision == null || decision.include() == null || decision.include();
             boolean updateSlug = decision != null && Boolean.TRUE.equals(decision.updateSlug());
@@ -458,26 +536,18 @@ public final class Reconciler {
             }
             List<MatchCandidate> chapterCandidates = candidates.getOrDefault(chapter.key(), List.of());
             String choice = adminChoice.get(chapter.key());
-            WebChapter target = assigned.get(chapter.key());
             if (bookItem.status() == ItemStatus.CONFLICT) {
                 notices.add(SyncNotice.warning("BOOK_UNRESOLVED", null));
-                result.items.add(chapterItem(chapter, section, ItemStatus.CONFLICT, null, false, false,
-                        chapterCandidates, notices));
-                continue;
+                return chapterItem(chapter, section, ItemStatus.CONFLICT, null, false, false, chapterCandidates,
+                        notices);
             }
-            if (choice != null && !SyncDecision.NEW.equals(choice)) {
-                notices.add(SyncNotice.info("MATCHED_BY_ADMIN", null));
-            } else if (SyncDecision.NEW.equals(choice)) {
-                if (!chapterCandidates.isEmpty()) {
-                    notices.add(SyncNotice.warning("CREATED_DESPITE_CANDIDATES", null));
-                } else {
-                    notices.add(SyncNotice.info("CREATED_BY_ADMIN", null));
-                }
-                target = null;
-            } else if (conflicts.contains(chapter.key())) {
-                result.items.add(chapterItem(chapter, section, ItemStatus.CONFLICT, null, false, false,
-                        chapterCandidates, notices));
-                continue;
+            if (choice == null && conflicts.contains(chapter.key())) {
+                return chapterItem(chapter, section, ItemStatus.CONFLICT, null, false, false, chapterCandidates,
+                        notices);
+            }
+            WebChapter target = SyncDecision.NEW.equals(choice) ? null : assigned.get(chapter.key());
+            if (choice != null) {
+                notices.add(adminNotice(choice, chapterCandidates));
             }
             if (target != null) {
                 result.matched.add(target.id());
@@ -485,25 +555,35 @@ public final class Reconciler {
                     result.orderDiffers = true;
                 }
                 lastMatchedNumber = Math.max(lastMatchedNumber, target.number());
-                result.items.add(matchedItem(chapter, section, target, include, updateSlug, chapterCandidates,
-                        notices));
-            } else {
-                if (chapter.words() == 0) {
-                    notices.add(SyncNotice.warning("EMPTY_CHAPTER", null));
-                }
-                if (book != null) {
-                    // Los nuevos van al final del libro: el orden del documento no se aplica en esta version.
-                    notices.add(SyncNotice.info("APPENDED_AT_END", null));
-                }
-                boolean parentOk = bookItem.status() != ItemStatus.NEW || bookItem.included();
-                if (!parentOk) {
-                    notices.add(SyncNotice.warning("PARENT_EXCLUDED", null));
-                }
-                result.items.add(chapterItem(chapter, section, ItemStatus.NEW, null,
-                        include && parentOk && !hasError(notices), false, chapterCandidates, notices));
+                return matchedItem(chapter, section, target, include, updateSlug, chapterCandidates, notices);
             }
+            return newChapterItem(chapter, include, chapterCandidates, notices);
         }
-        return result;
+
+        private SyncNotice adminNotice(String choice, List<MatchCandidate> chapterCandidates) {
+            if (!SyncDecision.NEW.equals(choice)) {
+                return SyncNotice.info(MATCHED_BY_ADMIN, null);
+            }
+            return chapterCandidates.isEmpty() ? SyncNotice.info("CREATED_BY_ADMIN", null)
+                    : SyncNotice.warning("CREATED_DESPITE_CANDIDATES", null);
+        }
+
+        private SyncItem newChapterItem(DocChapter chapter, boolean include, List<MatchCandidate> chapterCandidates,
+                                        List<SyncNotice> notices) {
+            if (chapter.words() == 0) {
+                notices.add(SyncNotice.warning("EMPTY_CHAPTER", null));
+            }
+            if (book != null) {
+                // Los nuevos van al final del libro: el orden del documento no se aplica en esta version.
+                notices.add(SyncNotice.info("APPENDED_AT_END", null));
+            }
+            boolean parentOk = bookItem.status() != ItemStatus.NEW || bookItem.included();
+            if (!parentOk) {
+                notices.add(SyncNotice.warning("PARENT_EXCLUDED", null));
+            }
+            return chapterItem(chapter, section, ItemStatus.NEW, null, include && parentOk && !hasError(notices),
+                    false, chapterCandidates, notices);
+        }
     }
 
     private SyncItem matchedItem(DocChapter chapter, DocBook section, WebChapter target, boolean include,

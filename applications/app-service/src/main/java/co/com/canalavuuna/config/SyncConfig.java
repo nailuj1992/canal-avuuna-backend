@@ -4,7 +4,16 @@ import co.com.canalavuuna.model.sync.DetectionSettings;
 import co.com.canalavuuna.model.sync.ManuscriptLimits;
 import co.com.canalavuuna.model.sync.MatchingThresholds;
 import co.com.canalavuuna.model.sync.SyncSettings;
+import co.com.canalavuuna.model.image.gateways.ImageStorage;
+import co.com.canalavuuna.model.image.gateways.StoryImageRepository;
+import co.com.canalavuuna.model.shared.gateways.IdGenerator;
+import co.com.canalavuuna.model.story.gateways.BookRepository;
+import co.com.canalavuuna.model.story.gateways.ChapterRepository;
+import co.com.canalavuuna.model.sync.gateways.RichTextCodec;
+import co.com.canalavuuna.model.sync.gateways.SyncPlanWriter;
 import co.com.canalavuuna.usecase.sync.PurgeExpiredSyncSessionsUseCase;
+import co.com.canalavuuna.usecase.sync.SyncComparer;
+import co.com.canalavuuna.usecase.sync.SyncImages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
@@ -25,6 +34,19 @@ public class SyncConfig {
 
     public SyncConfig(PurgeExpiredSyncSessionsUseCase purge) {
         this.purge = purge;
+    }
+
+    /** Donde quedan las imagenes del documento (lo usan el analisis y la aplicacion). */
+    @Bean
+    public SyncImages syncImages(ImageStorage storage, StoryImageRepository storyImages, IdGenerator ids) {
+        return new SyncImages(storage, storyImages, ids);
+    }
+
+    /** Estado actual del relato frente al documento. */
+    @Bean
+    public SyncComparer syncComparer(BookRepository books, ChapterRepository chapters, RichTextCodec codec,
+                                     SyncPlanWriter writer, SyncSettings settings) {
+        return new SyncComparer(books, chapters, codec, writer, settings);
     }
 
     @Bean
