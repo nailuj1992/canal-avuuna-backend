@@ -223,7 +223,7 @@ class StructureDetectorTest {
             line("CAPÍTULO " + c, styled ? "Heading 2" : null);
             body(4);
         }
-        line("LIBRO II — EL VIAJE DE LOS OLVIDADOS", styled ? "Heading 1" : null);
+        line("LIBRO II — EL VIAJE AL SUR", styled ? "Heading 1" : null);
         for (String c : List.of("I — Más allá del mar", "II — Los hijos del alba")) {
             line("CAPÍTULO " + c, styled ? "Heading 2" : null);
             body(4);

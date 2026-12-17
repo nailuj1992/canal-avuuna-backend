@@ -451,7 +451,7 @@ public final class StructureDetector {
 
     /**
      * Una linea corta sin forma de oracion: empieza con mayuscula, sin puntuacion final ni raya de dialogo, y con pocas
-     * palabras ("El eco de una promesa").
+     * palabras ("Un viejo juramento").
      */
     private static boolean looksLikePlainTitle(Line next) {
         String text = next.text.strip();

@@ -146,7 +146,7 @@ public final class SyncText {
         return union.isEmpty() ? 0 : (double) wa.size() / union.size();
     }
 
-    /** Slug para una URL: "La Caída de Argus" -> "la-caida-de-argus" (como mucho {@code max} caracteres). */
+    /** Slug para una URL: "La Caída del Reino" -> "la-caida-del-reino" (como mucho {@code max} caracteres). */
     public static String slugify(String text, int max) {
         String slug = normalize(text).replace(' ', '-');
         if (slug.length() > max) {
