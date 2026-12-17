@@ -77,6 +77,8 @@ public final class Reconciler {
     private static final double PREFILTER = 0.05;
     private static final int LARGE_DROP_MIN_WORDS = 200;
     public static final String DRAFT = "DRAFT";
+    /** Aviso de un elemento que el administrador decidio no aplicar. */
+    public static final String EXCLUDED_BY_ADMIN = "EXCLUDED_BY_ADMIN";
 
     private final MatchingThresholds t;
 
@@ -246,6 +248,9 @@ public final class Reconciler {
         List<SyncNotice> notices = new ArrayList<>(section.notices());
         String title = section.title() != null ? section.title() : defaultBookTitle(section);
         boolean include = decision == null || decision.include() == null || decision.include();
+        if (!include) {
+            notices.add(SyncNotice.info(EXCLUDED_BY_ADMIN, null));
+        }
         if (match.byAdmin) {
             notices.add(SyncNotice.info("MATCHED_BY_ADMIN", null));
         }
@@ -447,6 +452,10 @@ public final class Reconciler {
             boolean updateSlug = decision != null && Boolean.TRUE.equals(decision.updateSlug());
             List<SyncNotice> notices = new ArrayList<>(chapter.notices());
             notices.addAll(extra.getOrDefault(chapter.key(), List.of()));
+            if (!include) {
+                // Lo ve la pagina (tambien tras recargar): un conflicto excluido a mano ya esta resuelto.
+                notices.add(SyncNotice.info(EXCLUDED_BY_ADMIN, null));
+            }
             List<MatchCandidate> chapterCandidates = candidates.getOrDefault(chapter.key(), List.of());
             String choice = adminChoice.get(chapter.key());
             WebChapter target = assigned.get(chapter.key());

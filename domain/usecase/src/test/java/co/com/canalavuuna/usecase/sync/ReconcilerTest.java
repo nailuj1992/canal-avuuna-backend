@@ -285,6 +285,7 @@ class ReconcilerTest {
 
         assertThat(item(result, "c1").status()).isEqualTo(ItemStatus.MODIFIED);
         assertThat(item(result, "c1").included()).isFalse();
+        assertThat(item(result, "c1").notices()).anyMatch(n -> n.code().equals(Reconciler.EXCLUDED_BY_ADMIN));
     }
 
     @Test
