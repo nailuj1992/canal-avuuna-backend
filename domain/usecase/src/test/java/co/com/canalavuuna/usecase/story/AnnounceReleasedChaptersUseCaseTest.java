@@ -101,21 +101,97 @@ class AnnounceReleasedChaptersUseCaseTest {
         assertThat(channels.get(DiscordPurpose.CHAPTERS).lastError()).isEqualTo("HTTP 500: boom");
         assertThat(channels.get(DiscordPurpose.CHAPTERS).lastErrorAt()).isEqualTo(clock.instant());
 
-        assertThat(announce.execute()).isEqualTo(2);
-        assertThat(discord.links()).containsExactly(link("cap-1"), link("cap-2"));
+        assertThat(announce.execute()).isEqualTo(1);
+        assertThat(discord.links()).containsExactly(link("cap-1"));
+        assertThat(discord.sent.getFirst().message().content()).contains("Capitulo cap\\-1", "Capitulo cap\\-2");
+        assertThat(store.announced).hasSize(2);
         assertThat(channels.get(DiscordPurpose.CHAPTERS).lastError()).isNull();
     }
 
     @Test
-    void sendsAtMostOneBatchPerRun() {
+    void sendsAtMostOneBatchOfMessagesPerRun() {
         for (int i = 0; i < AnnounceReleasedChaptersUseCase.BATCH + 2; i++) {
-            schedule("cap-" + i, Duration.ofMinutes(i + 1L));
+            Book other = books.create(saga.getId(), new BookDraft(BookKind.BOOK, "Libro " + i, "libro-x" + i, null));
+            Chapter chapter = chapters.create(other.getId(), new ChapterDraft("Capitulo", "cap", TEXT, 100));
+            chapters.changePublication(chapter.getId(), PublicationMode.SCHEDULE,
+                    clock.instant().plus(Duration.ofMinutes(i + 1L)));
         }
         clock.advance(Duration.ofHours(1));
 
         assertThat(announce.execute()).isEqualTo(AnnounceReleasedChaptersUseCase.BATCH);
+        assertThat(store.announced).hasSize(AnnounceReleasedChaptersUseCase.BATCH);
         assertThat(announce.execute()).isEqualTo(2);
-        assertThat(discord.links()).startsWith(link("cap-0"), link("cap-1"));
+        assertThat(discord.links()).startsWith("https://front.test/share/saga/libro-x0/cap",
+                "https://front.test/share/saga/libro-x1/cap");
+    }
+
+    @Test
+    void chaptersOfTheSameBookReleasedTogetherGoInOneMessageInReadingOrder() {
+        Instant at = clock.instant().plus(Duration.ofDays(1));
+        for (String slug : new String[]{"uno", "dos", "tres"}) {
+            chapters.changePublication(chapter(slug).getId(), PublicationMode.SCHEDULE, at);
+        }
+        clock.advance(Duration.ofDays(1));
+
+        assertThat(announce.execute()).isEqualTo(1);
+        assertThat(announce.execute()).isZero();
+
+        assertThat(discord.sent).singleElement().satisfies(sent -> assertThat(sent.message().content())
+                .isEqualTo("📖 3 capítulos nuevos de **El Legado de la Luz** · Libro uno\n"
+                        + "- Capitulo uno\n- Capitulo dos\n- Capitulo tres\n" + link("uno")));
+        assertThat(store.announced).hasSize(3);
+    }
+
+    @Test
+    void eachBookGetsItsOwnMessageAndALoneChapterKeepsItsTemplate() {
+        Book second = books.create(saga.getId(), new BookDraft(BookKind.BOOK, "Libro dos", "libro-2", null));
+        Instant at = clock.instant().plus(Duration.ofHours(1));
+        chapters.changePublication(chapter("a").getId(), PublicationMode.SCHEDULE, at);
+        chapters.changePublication(chapter("b").getId(), PublicationMode.SCHEDULE, at);
+        Chapter alone = chapters.create(second.getId(), new ChapterDraft("Solo", "solo", TEXT, 100));
+        chapters.changePublication(alone.getId(), PublicationMode.SCHEDULE, at);
+        clock.advance(Duration.ofHours(1));
+
+        assertThat(announce.execute()).isEqualTo(2);
+
+        assertThat(discord.sent).extracting(sent -> sent.message().content()).containsExactly(
+                "📖 2 capítulos nuevos de **El Legado de la Luz** · Libro uno\n- Capitulo a\n- Capitulo b\n"
+                        + link("a"),
+                "📖 Nuevo capítulo de **El Legado de la Luz** · Libro dos\n## Solo\n"
+                        + "https://front.test/share/saga/libro-2/solo");
+    }
+
+    @Test
+    void booksReleasedAtTheSameTimeAreAnnouncedInReadingOrder() {
+        Book second = books.create(saga.getId(), new BookDraft(BookKind.BOOK, "Libro dos", "libro-2", null));
+        Book prologue = books.create(saga.getId(), new BookDraft(BookKind.PROLOGUE, "Prólogo", "prologo", null));
+        Instant at = clock.instant().plus(Duration.ofHours(1));
+        for (Book target : new Book[]{second, prologue, book}) {
+            Chapter chapter = chapters.create(target.getId(), new ChapterDraft("Cap", "cap", TEXT, 100));
+            chapters.changePublication(chapter.getId(), PublicationMode.SCHEDULE, at);
+        }
+        clock.advance(Duration.ofHours(1));
+
+        assertThat(announce.execute()).isEqualTo(3);
+
+        assertThat(discord.links()).containsExactly("https://front.test/share/saga/prologo/cap", link("cap"),
+                "https://front.test/share/saga/libro-2/cap");
+    }
+
+    @Test
+    void aBatchUsesItsOwnTemplateAndMention() {
+        setup.templates.save(new co.com.canalavuuna.model.discord.MessageTemplate(
+                co.com.canalavuuna.model.discord.MessageKind.CHAPTER_BATCH, "¡{cantidad}! {capitulos} {enlace}",
+                co.com.canalavuuna.model.discord.Mention.HERE, null));
+        Instant at = clock.instant().plus(Duration.ofMinutes(5));
+        chapters.changePublication(chapter("a").getId(), PublicationMode.SCHEDULE, at);
+        chapters.changePublication(chapter("b").getId(), PublicationMode.SCHEDULE, at);
+        clock.advance(Duration.ofMinutes(5));
+
+        announce.execute();
+
+        assertThat(discord.sent).singleElement().satisfies(sent -> assertThat(sent.message().content())
+                .isEqualTo("@here ¡2! Capitulo a " + link("a") + "\n¡2! Capitulo b " + link("a")));
     }
 
     @Test

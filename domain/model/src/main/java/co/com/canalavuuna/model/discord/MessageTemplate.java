@@ -4,6 +4,7 @@ import co.com.canalavuuna.model.discord.exceptions.InvalidDiscordRoleException;
 import co.com.canalavuuna.model.discord.exceptions.InvalidMessageTemplateException;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -59,19 +60,53 @@ public record MessageTemplate(MessageKind kind, String text, Mention mention, St
         return text.equals(kind.defaultText());
     }
 
+    /**
+     * El mensaje con los valores de las variables. Si se pasa de lo que admite Discord y el tipo lleva lista, se
+     * muestran menos elementos y el ultimo dice cuantos faltan ("… y 4 más"), para no cortar el enlace del final.
+     */
     public DiscordMessage render(Map<String, String> values) {
-        List<String> lines = new ArrayList<>();
-        for (String line : text.split("\n", -1)) {
-            String rendered = renderLine(line, values);
-            if (rendered != null) {
-                lines.add(rendered);
-            }
+        List<String> items = listItems(values);
+        int shown = items.size();
+        String content = compose(values, items, shown);
+        while (content.length() > MAX_MESSAGE && shown > 1) {
+            shown--;
+            content = compose(values, items, shown);
         }
-        String content = prefix() + String.join("\n", lines).strip();
         if (content.length() > MAX_MESSAGE) {
             content = content.substring(0, MAX_MESSAGE);
         }
         return new DiscordMessage(content, mention, roleId);
+    }
+
+    private List<String> listItems(Map<String, String> values) {
+        String raw = kind.isList(MessageKind.CHAPTER_LIST) ? values.get(MessageKind.CHAPTER_LIST) : null;
+        return raw == null ? List.of() : raw.lines().map(String::strip).filter(item -> !item.isEmpty()).toList();
+    }
+
+    private String compose(Map<String, String> values, List<String> items, int shown) {
+        List<String> list = new ArrayList<>(items.subList(0, shown));
+        if (shown < items.size()) {
+            list.add("… y " + (items.size() - shown) + " más");
+        }
+        List<String> lines = new ArrayList<>();
+        for (String line : text.split("\n", -1)) {
+            if (list.isEmpty() || !line.contains("{" + MessageKind.CHAPTER_LIST + "}")) {
+                addLine(lines, renderLine(line, values));
+            } else {
+                Map<String, String> each = new HashMap<>(values);
+                for (String item : list) {
+                    each.put(MessageKind.CHAPTER_LIST, item);
+                    addLine(lines, renderLine(line, each));
+                }
+            }
+        }
+        return prefix() + String.join("\n", lines).strip();
+    }
+
+    private static void addLine(List<String> lines, String rendered) {
+        if (rendered != null) {
+            lines.add(rendered);
+        }
     }
 
     /**

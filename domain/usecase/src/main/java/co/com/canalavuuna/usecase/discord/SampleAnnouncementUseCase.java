@@ -5,6 +5,7 @@ import co.com.canalavuuna.model.discord.DiscordCard;
 import co.com.canalavuuna.model.discord.MessageKind;
 import co.com.canalavuuna.model.site.gateways.SiteLinks;
 import co.com.canalavuuna.model.story.Book;
+import co.com.canalavuuna.model.story.ChapterBatchRelease;
 import co.com.canalavuuna.model.story.ChapterRelease;
 import co.com.canalavuuna.model.story.ChapterSummary;
 import co.com.canalavuuna.model.story.Story;
@@ -25,6 +26,7 @@ import co.com.canalavuuna.model.youtube.gateways.VideoCatalogRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -36,6 +38,9 @@ import java.util.function.Supplier;
  * {@link MessageKind#sample()}.
  */
 public class SampleAnnouncementUseCase {
+
+    /** Capitulos del mensaje de prueba de varios a la vez. */
+    private static final int SAMPLE_BATCH = 3;
 
     private final ChapterRepository chapters;
     private final BookRepository books;
@@ -67,6 +72,7 @@ public class SampleAnnouncementUseCase {
     public Announcement announcement(MessageKind kind) {
         Optional<Announcement> real = switch (kind) {
             case CHAPTER -> latestChapter().map(Announcement.class::cast);
+            case CHAPTER_BATCH -> latestBatch().map(Announcement.class::cast);
             case VIDEO -> latestVideo(VideoKind.VIDEO, MessageKind.VIDEO).map(Announcement.class::cast);
             case SHORT -> latestVideo(VideoKind.SHORT, MessageKind.SHORT).map(Announcement.class::cast);
             case PREMIERE -> latestVideo(VideoKind.VIDEO, MessageKind.PREMIERE).map(Announcement.class::cast);
@@ -109,6 +115,23 @@ public class SampleAnnouncementUseCase {
                 .map(this::release)
                 .flatMap(Optional::stream)
                 .findFirst();
+    }
+
+    /** Los ultimos capitulos publicados del libro del ultimo capitulo, en orden de lectura (si hay al menos dos). */
+    private Optional<ChapterBatchRelease> latestBatch() {
+        Instant now = clock.instant();
+        List<ChapterSummary> released = chapters.findAllSummaries().stream()
+                .filter(c -> c.publishAt() != null && !c.publishAt().isAfter(now)).toList();
+        return released.stream().max(Comparator.comparing(ChapterSummary::publishAt)).flatMap(latest -> {
+            List<ChapterSummary> book = released.stream().filter(c -> c.bookId().equals(latest.bookId()))
+                    .sorted(Comparator.comparingInt(ChapterSummary::position)).toList();
+            if (book.size() < 2) {
+                return Optional.empty();
+            }
+            List<ChapterSummary> last = book.subList(Math.max(0, book.size() - SAMPLE_BATCH), book.size());
+            return release(last.getFirst()).map(first -> new ChapterBatchRelease(first.storyTitle(),
+                    first.bookTitle(), last.stream().map(ChapterSummary::title).toList(), first.url()));
+        });
     }
 
     private Optional<ChapterRelease> release(ChapterSummary chapter) {
