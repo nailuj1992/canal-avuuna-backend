@@ -158,7 +158,7 @@ El back anuncia en Discord, cada cosa en su canal (se conectan desde el panel, `
 
 | Canal | Qué anuncia |
 | --- | --- |
-| Capítulos | un capítulo cuando sale (llega su hora programada o se publica "ahora"), con el enlace `/share/...` que Discord despliega con título, extracto e imagen |
+| Capítulos | un capítulo cuando sale (llega su hora programada o se publica "ahora"), con el enlace `/share/...` que Discord despliega con título, extracto e imagen. Si salen a la vez varios capítulos del mismo libro, van en un solo mensaje con la lista (plantilla "Varios capítulos a la vez") |
 | YouTube | videos y Shorts nuevos, y los estrenos (premieres) **cuando empiezan** |
 | Directos de Twitch | cuando empieza un directo en Twitch (al terminar no se anuncia nada): el texto del panel y una tarjeta con la foto del canal, el título enlazado, categoría, espectadores, captura del directo y un botón "Ver directo" |
 

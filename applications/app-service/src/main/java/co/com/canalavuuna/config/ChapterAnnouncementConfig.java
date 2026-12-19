@@ -36,7 +36,7 @@ public class ChapterAnnouncementConfig {
         try {
             int count = announce.execute();
             if (count > 0) {
-                log.info("Announced {} chapter(s) on Discord", count);
+                log.info("Sent {} chapter announcement(s) to Discord", count);
             }
         } catch (DiscordRequestFailedException e) {
             // Los pendientes se reintentan en la siguiente pasada; el error queda visible en el panel.

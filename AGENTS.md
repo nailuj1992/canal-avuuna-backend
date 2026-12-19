@@ -81,7 +81,7 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `links` | `link` | V2 |
 | `youtube` | `video`, `playlist`, `playlist_video`, `sync_run` | V3 |
 | `stories` | `story`, `book`, `chapter`, `image` | V4–V7 |
-| `discord` | `webhook` (one per purpose), `message_template`; `channel` is the pre-V9 table, kept only for the previous deploy (drop it in a later migration) | V8–V9 |
+| `discord` | `webhook` (one per purpose), `message_template`; `channel` is the pre-V9 table, kept only for the previous deploy (drop it in a later migration) | V8–V9, V14 |
 | `youtube` (announcements) | `upload_announcement` | V9 |
 | `twitch` | `subscription` (EventSub, one row) | V9 |
 | `twitch` (clips) | `channel` (one row), `clip`, `hidden_clip`, `clip_sync` (one row) | V10 |
@@ -180,8 +180,12 @@ Steps and variables are in the README.
 - Chapters: `ChapterAnnouncementConfig` (`@Scheduled`, every `app.discord.poll-interval`, default 1 min)
   → `AnnounceReleasedChaptersUseCase`. Pending = `publish_at <= now AND announced_at IS NULL` (V7, partial index); a
   chapter is marked only after Discord accepted the message (at-least-once: a lost mark means a duplicate, never a lost
-  announcement). On failure the run stops and the rest retries in order next run. At most `BATCH` (5) messages per run
-  (webhook rate limit). Chapters released more than `STALE_AFTER` (2 days) ago are marked without announcing.
+  announcement). On failure the run stops and the rest retries in order next run. Pending chapters of the same book
+  found in one run (e.g. several scheduled at the same time) go in ONE message (`ChapterBatchRelease`, kind
+  `CHAPTER_BATCH`, V14; chapters in reading order, `{enlace}` = the first one); a lone chapter keeps `CHAPTER`. The
+  line holding the list variable `{capitulos}` (`MessageKind.isList`) is repeated per chapter; if the message would
+  pass 2000 chars, fewer chapters are listed plus "… y N más", so the link at the end is never cut. V14 copied the
+  CHAPTER mention to CHAPTER_BATCH. At most `BATCH` (5) messages per run (webhook rate limit). Chapters released more than `STALE_AFTER` (2 days) ago are marked without announcing.
   `announced_at` is never cleared, so unpublish + publish does not re-announce. Only `markAnnounced` writes the column;
   `save` keeps it. The link is `SiteLinks.chapterShareUrl` (`FrontendUrls`: `FRONTEND_URL/share/...`, Discord unfurls
   the OG tags of `ShareController`).

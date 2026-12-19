@@ -14,6 +14,15 @@ public enum MessageKind {
             "📖 Nuevo capítulo de **{relato}** · {libro}\n## {capitulo}\n{enlace}",
             Map.of("relato", "El Legado de la Luz", "libro", "Libro uno", "capitulo", "El despertar",
                     "enlace", "https://canal-avuuna.vercel.app/relatos")),
+    /**
+     * Varios capitulos del mismo libro que salen a la vez: un solo mensaje. La linea con {@code {capitulos}} se repite
+     * por cada capitulo; {@code {enlace}} lleva al primero (en orden de lectura).
+     */
+    CHAPTER_BATCH(DiscordPurpose.CHAPTERS, List.of("relato", "libro", "cantidad", "capitulos", "enlace"),
+            "📖 {cantidad} capítulos nuevos de **{relato}** · {libro}\n- {capitulos}\n{enlace}",
+            Map.of("relato", "El Legado de la Luz", "libro", "Libro uno", "cantidad", "3",
+                    "capitulos", "El despertar\nLa caída\nEl regreso",
+                    "enlace", "https://canal-avuuna.vercel.app/relatos")),
     VIDEO(DiscordPurpose.YOUTUBE, List.of("titulo", "enlace"),
             "📺 ¡Nuevo video!\n## {titulo}\n{enlace}",
             Map.of("titulo", "Título de ejemplo", "enlace", "https://www.youtube.com/@avuuna")),
@@ -29,6 +38,8 @@ public enum MessageKind {
                     "enlace", "https://www.twitch.tv/"));
 
     public static final String LINK = "enlace";
+    /** Variable de lista: su valor trae un elemento por linea y la linea que la usa se repite por cada uno. */
+    public static final String CHAPTER_LIST = "capitulos";
 
     private final DiscordPurpose purpose;
     private final List<String> variables;
@@ -56,6 +67,11 @@ public enum MessageKind {
 
     public Map<String, String> sample() {
         return sample;
+    }
+
+    /** Si la variable es de lista (ver {@link #CHAPTER_LIST}). */
+    public boolean isList(String variable) {
+        return this == CHAPTER_BATCH && CHAPTER_LIST.equals(variable);
     }
 
     /**

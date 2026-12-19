@@ -89,6 +89,32 @@ class SampleAnnouncementUseCaseTest {
     }
 
     @Test
+    void batchTestListsTheLastPublishedChaptersOfThatBook() {
+        Story saga = stories.create(new StoryDraft("El Legado de la Luz", "saga", null));
+        Book book = books.create(saga.getId(), new BookDraft(BookKind.BOOK, "Libro uno", "libro-1", null));
+        for (String title : new String[]{"Uno", "Dos", "Tres", "Cuatro"}) {
+            Chapter chapter = chapters.create(book.getId(), new ChapterDraft(title, title.toLowerCase(), TEXT, 100));
+            chapters.changePublication(chapter.getId(), PublicationMode.NOW, null);
+            clock.advance(Duration.ofMinutes(1));
+        }
+        chapters.create(book.getId(), new ChapterDraft("Borrador", "borrador", TEXT, 100));
+
+        assertThat(samples.variables(MessageKind.CHAPTER_BATCH)).isEqualTo(Map.of("relato", "El Legado de la Luz",
+                "libro", "Libro uno", "cantidad", "3", "capitulos", "Dos\nTres\nCuatro",
+                "enlace", "https://front.test/share/saga/libro-1/dos"));
+    }
+
+    @Test
+    void batchTestWithASingleChapterUsesTheSampleData() {
+        Story saga = stories.create(new StoryDraft("El Legado de la Luz", "saga", null));
+        Book book = books.create(saga.getId(), new BookDraft(BookKind.BOOK, "Libro uno", "libro-1", null));
+        Chapter only = chapters.create(book.getId(), new ChapterDraft("Uno", "uno", TEXT, 100));
+        chapters.changePublication(only.getId(), PublicationMode.NOW, null);
+
+        assertThat(samples.variables(MessageKind.CHAPTER_BATCH)).isEqualTo(MessageKind.CHAPTER_BATCH.sample());
+    }
+
+    @Test
     void youtubeTestsLinkToTheLatestVideoOrShort() {
         catalog.add(new Video("vid12345678", "Mi video", clock.instant(), 600, null, null, false, true));
         catalog.add(new Video("sho12345678", "Mi short", clock.instant(), 30, null, null, true, true));
