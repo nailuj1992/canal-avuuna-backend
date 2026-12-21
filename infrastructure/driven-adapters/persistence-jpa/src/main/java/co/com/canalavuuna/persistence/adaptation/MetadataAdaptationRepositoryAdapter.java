@@ -24,6 +24,15 @@ public class MetadataAdaptationRepositoryAdapter implements MetadataAdaptationRe
 
     @Override
     @Transactional(readOnly = true)
+    public List<MetadataAdaptation> findByIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jpa.findAllById(ids).stream().map(MetadataAdaptationRepositoryAdapter::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Optional<MetadataAdaptation> find(MetadataKind kind, UUID entityId, String targetLocale) {
         return jpa.findByEntityTypeAndEntityIdAndTargetLocale(kind.name(), entityId, targetLocale)
                 .map(MetadataAdaptationRepositoryAdapter::toDomain);

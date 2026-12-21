@@ -164,6 +164,7 @@ public enum MessagesEnum {
     TITLE_ADAPTATION_PUBLISHED(200, "Title translation published", "ADP-0019"),
     TITLE_ADAPTATION_DISCARDED(200, "Title translation proposal discarded", "ADP-0020"),
     TITLE_ADAPTATION_UNPUBLISHED(200, "Title translation unpublished", "ADP-0021"),
+    AI_HISTORY_FETCHED(200, "AI generation history retrieved", "ADP-0022"),
     ADAPTATION_INVALID(400, "Invalid adaptation data", "ADP-0400"),
     ADAPTATION_LOCALE_UNSUPPORTED(400, "That language is not supported for adaptations", "ADP-0401"),
     ADAPTATION_SOURCE_EMPTY(400, "The original chapter has no text to adapt", "ADP-0402"),

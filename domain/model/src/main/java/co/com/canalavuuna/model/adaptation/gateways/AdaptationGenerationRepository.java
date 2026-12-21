@@ -24,6 +24,9 @@ public interface AdaptationGenerationRepository {
     /** Historial de intentos, del mas nuevo al mas antiguo. */
     List<AdaptationGeneration> findByAdaptation(UUID adaptationId);
 
+    /** Generaciones creadas en [from, to), de la mas nueva a la mas antigua (historial de IA). */
+    List<AdaptationGeneration> findCreatedBetween(Instant from, Instant to);
+
     /** Todas las generaciones de esas adaptaciones (informe de costes). */
     List<AdaptationGeneration> findByAdaptations(Collection<UUID> adaptationIds);
 

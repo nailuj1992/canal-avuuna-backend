@@ -123,6 +123,9 @@ final class AdaptationFakes {
 
     final ChapterAdaptationRepository adaptationRepository = new ChapterAdaptationRepository() {
         public Optional<ChapterAdaptation> findById(UUID id) { return Optional.ofNullable(copy(adaptations.get(id))); }
+        public List<ChapterAdaptation> findByIds(Collection<UUID> ids) {
+            return ids.stream().filter(adaptations::containsKey).map(id -> copy(adaptations.get(id))).toList();
+        }
         public Optional<ChapterAdaptation> findByChapterAndLocale(UUID chapterId, String locale) {
             return adaptations.values().stream().filter(a -> a.getChapterId().equals(chapterId)
                     && a.getTargetLocale().equals(locale)).findFirst().map(AdaptationFakes::copy);
@@ -203,6 +206,12 @@ final class AdaptationFakes {
     };
 
     final AdaptationGenerationRepository generationRepository = new AdaptationGenerationRepository() {
+        public List<AdaptationGeneration> findCreatedBetween(Instant from, Instant to) {
+            return generations.values().stream()
+                    .filter(g -> !g.getCreatedAt().isBefore(from) && g.getCreatedAt().isBefore(to))
+                    .sorted(Comparator.comparing(AdaptationGeneration::getCreatedAt).reversed())
+                    .map(g -> g.toBuilder().build()).toList();
+        }
         public AdaptationGeneration enqueue(AdaptationGeneration g) {
             Optional<AdaptationGeneration> active = generations.values().stream()
                     .filter(o -> o.getAdaptationId().equals(g.getAdaptationId()) && o.getStatus().active())
@@ -248,6 +257,10 @@ final class AdaptationFakes {
 
     // ------------------------------------------------------------------ titulos de relatos y libros
     final MetadataAdaptationRepository metadataRepository = new MetadataAdaptationRepository() {
+        public List<MetadataAdaptation> findByIds(Collection<UUID> ids) {
+            return metadata.values().stream().filter(m -> ids.contains(m.getId())).map(m -> m.toBuilder().build())
+                    .toList();
+        }
         public Optional<MetadataAdaptation> find(MetadataKind kind, UUID entityId, String locale) {
             return metadata.values().stream().filter(m -> m.getKind() == kind && m.getEntityId().equals(entityId)
                     && m.getTargetLocale().equals(locale)).findFirst().map(m -> m.toBuilder().build());
@@ -274,6 +287,10 @@ final class AdaptationFakes {
     final MetadataGenerationRepository metadataGenerationRepository = new MetadataGenerationRepository() {
         public void insert(MetadataGeneration g) {
             metadataGenerations.add(g);
+        }
+        public List<MetadataGeneration> findCreatedBetween(Instant from, Instant to) {
+            return metadataGenerations.stream().filter(g -> !g.createdAt().isBefore(from) && g.createdAt().isBefore(to))
+                    .sorted(Comparator.comparing(MetadataGeneration::createdAt).reversed()).toList();
         }
         public List<MetadataGeneration> findByAdaptations(Collection<UUID> ids) {
             return metadataGenerations.stream().filter(g -> ids.contains(g.metadataAdaptationId()))

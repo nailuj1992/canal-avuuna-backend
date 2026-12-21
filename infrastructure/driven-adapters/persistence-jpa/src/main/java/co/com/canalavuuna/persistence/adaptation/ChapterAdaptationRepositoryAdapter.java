@@ -33,6 +33,15 @@ public class ChapterAdaptationRepositoryAdapter implements ChapterAdaptationRepo
 
     @Override
     @Transactional(readOnly = true)
+    public List<ChapterAdaptation> findByIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return jpa.findAllById(ids).stream().map(ChapterAdaptationRepositoryAdapter::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Optional<ChapterAdaptation> findByChapterAndLocale(UUID chapterId, String targetLocale) {
         return jpa.findByChapterIdAndTargetLocale(chapterId, targetLocale)
                 .map(ChapterAdaptationRepositoryAdapter::toDomain);

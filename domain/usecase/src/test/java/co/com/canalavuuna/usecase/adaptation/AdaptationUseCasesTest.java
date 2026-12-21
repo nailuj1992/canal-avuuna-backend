@@ -247,6 +247,49 @@ class AdaptationUseCasesTest {
     }
 
     @Test
+    void historyListsChapterAndTitleGenerationsWithTotalsAndFilters() {
+        generateNow();
+        clock.advance(Duration.ofMinutes(5));
+        ai.failures.add(new AiProviderException("OpenAI answered 401", false));
+        generateNow();
+        clock.advance(Duration.ofMinutes(5));
+        ManageMetadataAdaptationsUseCase titles = new ManageMetadataAdaptationsUseCase(fakes.storyRepository,
+                fakes.bookRepository, fakes.metadataRepository, fakes.metadataGenerationRepository,
+                fakes.generationRepository, fakes.glossaryRepository, fakes.styleGuideRepository, codec, ai, settings,
+                this::id, clock);
+        titles.generate(co.com.canalavuuna.model.adaptation.MetadataKind.STORY, story.getId(), "en");
+        ReadAiHistoryUseCase history = new ReadAiHistoryUseCase(fakes.generationRepository,
+                fakes.metadataGenerationRepository, fakes.adaptationRepository, fakes.metadataRepository,
+                fakes.storyRepository, fakes.bookRepository, fakes.chapterRepository, clock);
+        clock.advance(Duration.ofMinutes(1));
+
+        var all = history.history(null, null, null, null);
+
+        assertThat(all.generations()).isEqualTo(3);
+        assertThat(all.succeeded()).isEqualTo(2);
+        assertThat(all.failed()).isEqualTo(1);
+        assertThat(all.entries()).extracting(e -> e.kind()).containsExactly("STORY", "CHAPTER", "CHAPTER");
+        assertThat(all.entries().getFirst().title()).isEqualTo("Avuuna");
+        assertThat(all.entries().get(1).errorMessage()).contains("401");
+        assertThat(all.entries().get(2).title()).isEqualTo("El viaje");
+        assertThat(all.entries().get(2).storyTitle()).isEqualTo("Avuuna");
+        assertThat(all.entries().get(2).storyId()).isEqualTo(story.getId());
+        assertThat(all.inputTokens()).isEqualTo(all.entries().stream().mapToLong(e -> e.inputTokens()).sum());
+        assertThat(all.estimatedCost()).isPositive();
+        assertThat(all.models()).contains("gpt-test-2026-01-01");
+
+        assertThat(history.history(null, null, GenerationStatus.FAILED, null).entries()).hasSize(1);
+        assertThat(history.history(null, null, null, "other-model").generations()).isZero();
+        // Fuera del periodo
+        assertThat(history.history(clock.instant().minus(Duration.ofDays(2)), clock.instant().minus(Duration.ofDays(1)),
+                null, null).generations()).isZero();
+        assertThatThrownBy(() -> history.history(clock.instant(), clock.instant().minus(Duration.ofDays(1)), null,
+                null)).satisfies(e -> assertThat(code(e)).isEqualTo("ADP-0400"));
+        assertThatThrownBy(() -> history.history(clock.instant().minus(Duration.ofDays(400)), clock.instant(), null,
+                null)).satisfies(e -> assertThat(code(e)).isEqualTo("ADP-0400"));
+    }
+
+    @Test
     void requestsAreRejectedWithoutProviderOrForUnsupportedLanguages() {
         assertThatThrownBy(() -> request.request(chapter.getId(), "fr", true))
                 .satisfies(e -> assertThat(code(e)).isEqualTo("ADP-0401"));
