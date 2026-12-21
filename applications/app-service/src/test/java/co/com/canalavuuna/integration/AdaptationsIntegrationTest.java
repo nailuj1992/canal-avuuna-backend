@@ -92,6 +92,13 @@ class AdaptationsIntegrationTest {
                     CALLS.incrementAndGet();
                     JsonNode batch = JSON.readTree(prompt.user());
                     ObjectNode answer = JSON.createObjectNode();
+                    if (!batch.has("units")) {
+                        // Titulo y descripcion de un relato o libro
+                        answer.put("title", "EN " + batch.path("title").asString());
+                        answer.put("description", batch.has("description")
+                                ? "EN " + batch.path("description").asString() : null);
+                        return new AiCompletion(JSON.writeValueAsString(answer), 100, 20, "gpt-fake-2026");
+                    }
                     if (batch.has("chapterTitle")) {
                         answer.put("title", "EN " + batch.path("chapterTitle").asString());
                     }
@@ -120,6 +127,8 @@ class AdaptationsIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        jdbc.update("delete from adaptation.metadata_generation");
+        jdbc.update("delete from adaptation.metadata_adaptation");
         jdbc.update("delete from adaptation.generation");
         jdbc.update("delete from adaptation.revision");
         jdbc.update("delete from adaptation.chapter_adaptation");
@@ -196,7 +205,10 @@ class AdaptationsIntegrationTest {
         JsonNode approved = data(write("POST", "/api/admin/adaptation-revisions/" + revisionId + "/approve",
                 "{\"editVersion\":" + newEdit + ",\"lockVersion\":" + lock + "}", 200));
         assertThat(approved.path("status").asString()).isEqualTo("APPROVED");
-        write("GET", "/api/public/stories/saga/libro/el-viaje?locale=en", null, 404);
+        // Sin adaptacion publicada, el ingles pedido cae al original español
+        JsonNode fallback = data(write("GET", "/api/public/stories/saga/libro/el-viaje?locale=en", null, 200));
+        assertThat(fallback.path("locale").asString()).isEqualTo("es");
+        assertThat(fallback.path("title").asString()).isEqualTo("El viaje");
 
         JsonNode published = data(write("POST", "/api/admin/adaptations/" + adaptation + "/publish",
                 "{\"lockVersion\":" + approved.path("lockVersion").asInt() + "}", 200));
@@ -247,7 +259,98 @@ class AdaptationsIntegrationTest {
                 .asInt();
         write("POST", "/api/admin/adaptations/" + adaptation + "/unpublish", "{\"lockVersion\":" + currentLock + "}",
                 200);
-        write("GET", "/api/public/stories/saga/libro/el-viaje?locale=en", null, 404);
+        assertThat(data(write("GET", "/api/public/stories/saga/libro/el-viaje?locale=en", null, 200))
+                .path("locale").asString()).isEqualTo("es");
+    }
+
+    @Test
+    void storyAndBookTitlesAreTranslatedOnlyOncePublished() throws Exception {
+        String story = data(write("POST", "/api/admin/stories",
+                "{\"title\":\"Las cenizas\",\"slug\":\"saga\",\"description\":\"Una saga\"}", 201))
+                .path("id").asString();
+        String book = data(write("POST", "/api/admin/stories/" + story + "/books",
+                "{\"kind\":\"BOOK\",\"title\":\"Una hija\",\"slug\":\"libro\"}", 201)).path("id").asString();
+        String chapter = data(write("POST", "/api/admin/books/" + book + "/chapters",
+                "{\"title\":\"El viaje\",\"slug\":\"el-viaje\",\"content\":" + doc("Hola mundo") + "}", 201))
+                .path("id").asString();
+        write("PUT", "/api/admin/chapters/" + chapter + "/publication", "{\"mode\":\"NOW\"}", 200);
+
+        // Panel: relato y libro, sin traducir
+        JsonNode items = data(write("GET", "/api/admin/stories/" + story + "/title-adaptations?locale=en", null,
+                200));
+        assertThat(items).hasSize(2);
+        assertThat(items.get(0).path("kind").asString()).isEqualTo("STORY");
+        assertThat(items.get(1).path("source").path("title").asString()).isEqualTo("Una hija");
+
+        // La IA propone (con coste registrado), pero el publico sigue viendo el español
+        JsonNode proposed = data(write("POST", "/api/admin/title-adaptations/story/" + story + "/en/generate", null,
+                200));
+        assertThat(proposed.path("proposal").path("title").asString()).isEqualTo("EN Las cenizas");
+        assertThat(proposed.path("proposal").path("description").asString()).isEqualTo("EN Una saga");
+        assertThat(proposed.path("proposalOrigin").asString()).isEqualTo("AI");
+        JsonNode list = data(write("GET", "/api/public/stories?locale=en", null, 200));
+        assertThat(list.get(0).path("title").asString()).isEqualTo("Las cenizas");
+        assertThat(list.get(0).path("locale").asString()).isEqualTo("es");
+
+        // Corregir a mano y publicar
+        int lock = proposed.path("lockVersion").asInt();
+        JsonNode edited = data(write("PUT", "/api/admin/title-adaptations/story/" + story + "/en/proposal",
+                "{\"title\":\"The Ashes\",\"description\":\"A saga\",\"lockVersion\":" + lock + "}", 200));
+        write("PUT", "/api/admin/title-adaptations/story/" + story + "/en/proposal",
+                "{\"title\":\"Old\",\"lockVersion\":" + lock + "}", 409);
+        write("POST", "/api/admin/title-adaptations/story/" + story + "/en/publish",
+                "{\"lockVersion\":" + edited.path("lockVersion").asInt() + "}", 200);
+
+        list = data(write("GET", "/api/public/stories?locale=en", null, 200));
+        assertThat(list.get(0).path("title").asString()).isEqualTo("The Ashes");
+        assertThat(list.get(0).path("description").asString()).isEqualTo("A saga");
+        assertThat(list.get(0).path("locale").asString()).isEqualTo("en");
+        assertThat(data(write("GET", "/api/public/stories", null, 200)).get(0).path("title").asString())
+                .isEqualTo("Las cenizas");
+
+        // Detalle: relato traducido; libro y capitulo sin traducir caen al español
+        JsonNode detail = data(write("GET", "/api/public/stories/saga?locale=en", null, 200));
+        assertThat(detail.path("title").asString()).isEqualTo("The Ashes");
+        assertThat(detail.path("books").get(0).path("title").asString()).isEqualTo("Una hija");
+        assertThat(detail.path("books").get(0).path("locale").asString()).isEqualTo("es");
+        assertThat(detail.path("books").get(0).path("chapters").get(0).path("locale").asString()).isEqualTo("es");
+        JsonNode reading = data(write("GET", "/api/public/stories/saga/libro/el-viaje?locale=en", null, 200));
+        assertThat(reading.path("story").path("title").asString()).isEqualTo("The Ashes");
+        assertThat(reading.path("locale").asString()).isEqualTo("es");
+
+        // Coste registrado
+        items = data(write("GET", "/api/admin/stories/" + story + "/title-adaptations?locale=en", null, 200));
+        JsonNode generation = items.get(0).path("generations").get(0);
+        assertThat(generation.path("model").asString()).isEqualTo("gpt-fake-2026");
+        assertThat(generation.path("inputTokens").asInt()).isEqualTo(100);
+        assertThat(generation.path("estimatedCost").decimalValue()).isPositive();
+        assertThat(items.get(0).path("published").path("title").asString()).isEqualTo("The Ashes");
+        assertThat(items.get(0).path("publishedOutdated").asBoolean()).isFalse();
+
+        // Compartir y mapa del sitio en ingles
+        HttpResponse<String> share = http.send(HttpRequest.newBuilder(uri("/share/saga?lang=en")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(share.body()).contains("<html lang=\"en\">").contains("The Ashes")
+                .contains("hreflang=\"en\" href=\"http://front.test/relatos/saga?lang=en\"");
+        HttpResponse<String> sitemap = http.send(HttpRequest.newBuilder(uri("/sitemap.xml")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(sitemap.body()).contains("<loc>http://front.test/relatos/saga?lang=en</loc>")
+                .doesNotContain("<loc>http://front.test/relatos/saga/libro/el-viaje?lang=en</loc>");
+
+        // Retirar: vuelve el español; publicar sin propuesta, tipo desconocido o sin sesion, rechazados
+        int published = data(write("GET", "/api/admin/stories/" + story + "/title-adaptations?locale=en", null, 200))
+                .get(0).path("lockVersion").asInt();
+        write("POST", "/api/admin/title-adaptations/story/" + story + "/en/publish",
+                "{\"lockVersion\":" + published + "}", 409);
+        write("POST", "/api/admin/title-adaptations/story/" + story + "/en/unpublish",
+                "{\"lockVersion\":" + published + "}", 200);
+        assertThat(data(write("GET", "/api/public/stories?locale=en", null, 200)).get(0).path("title").asString())
+                .isEqualTo("Las cenizas");
+        write("POST", "/api/admin/title-adaptations/planet/" + story + "/en/generate", null, 400);
+        HttpResponse<String> anonymous = http.send(HttpRequest.newBuilder(
+                uri("/api/admin/stories/" + story + "/title-adaptations")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(anonymous.statusCode()).isIn(401, 403);
     }
 
     @Test

@@ -78,7 +78,7 @@ public class ReadStoriesUseCase {
         for (BookWithChapters b : storyBooks) {
             for (ChapterSummary c : b.chapters()) {
                 sequence.add(new PublishedChapter.ChapterLink(b.book().getSlug(), b.book().getTitle(), c.slug(),
-                        c.title()));
+                        c.title(), b.book().getId(), c.id()));
                 ids.add(c.id());
             }
         }

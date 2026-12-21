@@ -149,4 +149,16 @@ class TiptapAdaptationCodecTest {
         assertThatThrownBy(() -> codec.decodeReply("{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"}]}", withTitle))
                 .isInstanceOf(InvalidMarkupException.class).hasMessageContaining("title");
     }
+
+    @Test
+    void fieldsRoundTripAsAFlatJsonObject() {
+        String encoded = codec.encodeFields(java.util.Map.of("title", "Las \"cenizas\""));
+        assertThat(encoded).isEqualTo("{\"title\":\"Las \\\"cenizas\\\"\"}");
+        assertThat(codec.decodeFields("```json\n{\"title\":\"The Ashes\",\"description\":null,\"n\":1}\n```"))
+                .containsExactly(java.util.Map.entry("title", "The Ashes"));
+        assertThatThrownBy(() -> codec.decodeFields("[1]"))
+                .isInstanceOf(co.com.canalavuuna.model.adaptation.exceptions.InvalidMarkupException.class);
+        assertThatThrownBy(() -> codec.decodeFields("not json"))
+                .isInstanceOf(co.com.canalavuuna.model.adaptation.exceptions.InvalidMarkupException.class);
+    }
 }

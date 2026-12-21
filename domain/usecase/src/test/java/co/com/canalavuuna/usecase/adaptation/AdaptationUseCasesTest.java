@@ -79,7 +79,8 @@ class AdaptationUseCasesTest {
                 fakes.chapterRepository, codec, ai, generate, settings, this::id, clock);
         manage = new ManageAdaptationsUseCase(fakes.adaptationRepository, fakes.revisionRepository,
                 fakes.generationRepository, fakes.chapterRepository, this::id, clock);
-        read = new ReadAdaptationsUseCase(fakes.adaptationRepository, fakes.revisionRepository);
+        read = new ReadAdaptationsUseCase(fakes.adaptationRepository, fakes.revisionRepository,
+                fakes.metadataRepository);
     }
 
     private static AdaptationSettings settings(int perDay) {

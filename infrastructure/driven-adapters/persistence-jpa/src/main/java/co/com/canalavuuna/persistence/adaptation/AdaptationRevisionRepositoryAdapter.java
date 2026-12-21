@@ -8,7 +8,10 @@ import co.com.canalavuuna.model.adaptation.gateways.AdaptationRevisionRepository
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -54,6 +57,16 @@ public class AdaptationRevisionRepositoryAdapter implements AdaptationRevisionRe
     @Transactional(readOnly = true)
     public Optional<AdaptationRevision> findById(UUID id) {
         return jpa.findById(id).map(AdaptationRevisionRepositoryAdapter::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, String> findTitles(Collection<UUID> ids) {
+        Map<UUID, String> titles = new HashMap<>();
+        if (!ids.isEmpty()) {
+            jpa.findTitles(ids).forEach(row -> titles.put((UUID) row[0], (String) row[1]));
+        }
+        return titles;
     }
 
     @Override

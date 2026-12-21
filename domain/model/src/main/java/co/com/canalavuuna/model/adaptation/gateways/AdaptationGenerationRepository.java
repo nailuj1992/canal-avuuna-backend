@@ -35,6 +35,9 @@ public interface AdaptationGenerationRepository {
     /** Guarda progreso, consumo y resultado. */
     void save(AdaptationGeneration generation);
 
-    /** Generaciones creadas desde {@code since} (limite diario). */
+    /**
+     * Generaciones con IA creadas desde {@code since} (limite diario): las de capitulos y las de titulos de relatos y
+     * libros (adaptation.metadata_generation), que comparten el mismo tope de gasto.
+     */
     long countCreatedSince(Instant since);
 }

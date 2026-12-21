@@ -72,9 +72,9 @@ omiten.
 | `PUT /api/admin/clips/channel/{login}` · `DELETE /api/admin/clips/channel` | admin | Canal de Twitch de los clips (sincroniza al conectar) · quitarlo |
 | `GET /api/admin/clips?order=&page=&size=` · `PUT /api/admin/clips/{clipId}/hidden` | admin | Todos los clips, ocultos incluidos · `{ "hidden": true }` oculta uno del sitio |
 | `PUT /api/admin/links/order` | admin | Nuevo orden: `{ "ids": [...] }` con todos los ids exactamente una vez (si no, 409 `LNK-0409`) |
-| `GET /api/public/stories` | público | Relatos con algo publicado: totales y fecha del último capítulo (caché 60 s) |
-| `GET /api/public/stories/{storySlug}` | público | Un relato con sus libros y capítulos publicados en orden de lectura |
-| `GET /api/public/stories/{storySlug}/{bookSlug}/{chapterSlug}[?locale=en]` | público | Un capítulo publicado con anterior/siguiente dentro del relato; borradores y programados dan 404. Con `locale=en`, la adaptación al inglés publicada (404 `ADP-0405` si no hay); siempre trae `locale` y `availableLocales` |
+| `GET /api/public/stories[?locale=en]` | público | Relatos con algo publicado: totales y fecha del último capítulo (caché 60 s) |
+| `GET /api/public/stories/{storySlug}[?locale=en]` | público | Un relato con sus libros y capítulos publicados en orden de lectura |
+| `GET /api/public/stories/{storySlug}/{bookSlug}/{chapterSlug}[?locale=en]` | público | Un capítulo publicado con anterior/siguiente dentro del relato; borradores y programados dan 404. Con `locale=en`, la adaptación al inglés publicada o, si no la hay, el original español (`locale: "es"`); siempre trae `locale` y `availableLocales` |
 | `GET /api/admin/stories` | admin | Todos los relatos con sus libros y capítulos y su estado (borrador, programado, publicado) |
 | `POST /api/admin/stories`, `PUT/DELETE /api/admin/stories/{storyId}`, `PUT /api/admin/stories/order` | admin | Relatos (solo se borran vacíos) |
 | `POST /api/admin/stories/{storyId}/books`, `PUT /api/admin/stories/{storyId}/books/order` | admin | Crea y ordena libros (un prólogo y un epílogo como máximo por relato; 409 `STY-0459`) |
@@ -82,8 +82,8 @@ omiten.
 | `GET /api/admin/stories/{storyId}/export` | admin | El relato entero en Markdown (borradores y programados marcados) |
 | `GET /api/admin/backups` · `POST /api/admin/backups` | admin | Respaldos guardados (`configured=false` sin Supabase) · guardar uno ahora |
 | `GET /api/admin/backups/now` · `GET /api/admin/backups/{name}` | admin | Descargar un respaldo JSON al momento · uno guardado |
-| `GET /share/{storySlug}[/{bookSlug}/{chapterSlug}]` | público | HTML con Open Graph para compartir; redirige al lector del front |
-| `GET /sitemap.xml` | público | Páginas públicas del front (videos, clips, relatos y capítulos publicados) |
+| `GET /share/{storySlug}[/{bookSlug}/{chapterSlug}][?lang=en]` | público | HTML con Open Graph para compartir; redirige al lector del front. Con `lang=en`, en inglés (lo traducido y publicado; lo demás en español), con `hreflang` |
+| `GET /sitemap.xml` | público | Páginas públicas del front (videos, clips, relatos y capítulos publicados), con alternativas `hreflang` es/en para relatos y capítulos con inglés publicado |
 | `POST /api/admin/books/{bookId}/chapters`, `PUT /api/admin/books/{bookId}/chapters/order` | admin | Crea (como borrador) y ordena capítulos |
 | `GET/PUT/DELETE /api/admin/chapters/{chapterId}` | admin | Lee, guarda (con `version`; 409 si cambió en otro lado) o borra un capítulo |
 | `PUT /api/admin/chapters/{chapterId}/publication` | admin | `{ "mode": "DRAFT" \| "NOW" \| "SCHEDULE", "publishAt": "ISO-8601" }` |
@@ -99,6 +99,9 @@ omiten.
 | `POST /api/admin/adaptation-revisions/{revisionId}/approve` · `…/discard` | admin | Aprobar (`editVersion`, `lockVersion`; no publica) · descartar (queda en el historial) |
 | `POST /api/admin/adaptations/{id}/publish` · `…/unpublish` | admin | `{ "lockVersion" }`: publica la vigente aprobada · la retira |
 | `GET /api/admin/stories/{storyId}/adaptation-costs?locale=en` | admin | Costes por capítulo y proyección para lo que falta |
+| `GET /api/admin/stories/{storyId}/title-adaptations?locale=en` | admin | Título y descripción del relato y sus libros en inglés: original, propuesta, publicado y generaciones (coste) |
+| `POST /api/admin/title-adaptations/{story\|book}/{id}/{locale}/generate` | admin | La IA propone título y descripción (no publica; registra modelo, tokens y coste; cuenta para el límite diario) |
+| `PUT …/{story\|book}/{id}/{locale}/proposal` · `POST …/publish` · `…/discard` · `…/unpublish` | admin | Propuesta a mano (`title`, `description`, `lockVersion`) · publicar · descartar · retirar (`{ "lockVersion" }`; 409 si cambió) |
 | `GET/POST /api/admin/adaptation-glossary`, `PUT/DELETE …/{termId}` | admin | Glosario de términos |
 | `GET/PUT /api/admin/adaptation-style-guides/{locale}` | admin | Guía de estilo (`version`; 409 si cambió) |
 | `POST /api/admin/images` | admin | Sube una imagen (multipart `file`; JPEG/PNG/WebP/GIF, máx. 5 MB) a Supabase Storage y devuelve su URL |
@@ -298,6 +301,14 @@ ni capítulos). Desde el editor del capítulo, «Adaptación al inglés»:
   coste medio por palabra observado: adapta unos capítulos de muestra antes de traducir toda la obra.
 - Glosario y guía de estilo se editan en el panel (Relatos → «Glosario y guía de estilo») y viven en la base
   (esquema `adaptation`, V15, con unos términos y una guía de ejemplo para revisar).
+- **Títulos y descripciones** del relato y de sus libros: «Títulos en inglés» (página del relato). La IA propone
+  (una llamada corta, sin cola, con el mismo registro de coste y el mismo límite diario), el administrador corrige y
+  **publica**. Esquema `adaptation`, V16 (`metadata_adaptation`, `metadata_generation`).
+- **Lectura pública**: el idioma del contenido lo decide solo el selector ES|EN del sitio, que lo envía como
+  `?locale=en` (en la URL, para que cada idioma tenga su entrada en las cachés). Lo que no esté traducido y publicado
+  (título de relato o libro, descripción, capítulo) se devuelve en el original español, campo a campo, con su
+  `locale`: nunca un error por el idioma. Los enlaces `/share/...?lang=en` y el sitemap llevan al front con
+  `?lang=en`, que pone ese selector.
 - Las pruebas nunca llaman a OpenAI (proveedor simulado y un servidor HTTP local).
 
 ## Respaldos

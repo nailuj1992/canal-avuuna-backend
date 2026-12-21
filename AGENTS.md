@@ -85,7 +85,7 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `youtube` (announcements) | `upload_announcement` | V9 |
 | `twitch` | `subscription` (EventSub, one row) | V9 |
 | `twitch` (clips) | `channel` (one row), `clip`, `hidden_clip`, `clip_sync` (one row) | V10 |
-| `adaptation` | `chapter_adaptation` (one per chapter + locale), `revision`, `generation`, `glossary_term`, `style_guide` — AI English adaptations; `chapter_id` has no cross-schema FK | V15 |
+| `adaptation` | `chapter_adaptation` (one per chapter + locale), `revision`, `generation`, `glossary_term`, `style_guide` — AI English adaptations; `metadata_adaptation` + `metadata_generation` — story/book title and description translations; `chapter_id`/`entity_id` have no cross-schema FK | V15–V16 |
 | `sync` | `session`, `block_chunk`, `image` (staged bytes), `chapter_draft` — manuscript sync, purged after apply/cancel/expiry (the session and its report stay as history); plus `stories.story.revision` (+ triggers) and `stories.image.sha256` | V12, V13 |
 
 Add each new schema to `spring.flyway.schemas` in `application.yaml`. Qualify every object in a migration with its
