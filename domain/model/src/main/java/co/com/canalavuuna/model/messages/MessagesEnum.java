@@ -140,7 +140,39 @@ public enum MessagesEnum {
     CLIP_NOT_FOUND(404, "Clip not found", "CLP-0404"),
     TWITCH_CHANNEL_MISSING(409, "Connect a Twitch channel first", "CLP-0409"),
     CLIP_SYNC_RUNNING(409, "A clips sync is already running", "CLP-0410"),
-    CLIP_SYNC_TOO_SOON(429, "Wait a minute before syncing again", "CLP-0429");
+    CLIP_SYNC_TOO_SOON(429, "Wait a minute before syncing again", "CLP-0429"),
+
+    // Adaptaciones (traduccion asistida por IA; el español es siempre el original)
+    ADAPTATIONS_FETCHED(200, "Adaptations retrieved", "ADP-0001"),
+    ADAPTATION_FETCHED(200, "Adaptation retrieved", "ADP-0002"),
+    ADAPTATION_REQUESTED(202, "Adaptation requested: it is being generated", "ADP-0003"),
+    ADAPTATION_REVISION_SAVED(200, "Adaptation saved", "ADP-0004"),
+    ADAPTATION_APPROVED(200, "Adaptation approved", "ADP-0005"),
+    ADAPTATION_DISCARDED(200, "Proposal discarded", "ADP-0006"),
+    ADAPTATION_PUBLISHED(200, "Adaptation published", "ADP-0007"),
+    ADAPTATION_UNPUBLISHED(200, "Adaptation unpublished", "ADP-0008"),
+    ADAPTATION_GENERATION_FETCHED(200, "Generation retrieved", "ADP-0009"),
+    ADAPTATION_REVISION_CREATED(201, "Draft created", "ADP-0010"),
+    GLOSSARY_FETCHED(200, "Glossary retrieved", "ADP-0011"),
+    GLOSSARY_TERM_SAVED(200, "Glossary term saved", "ADP-0012"),
+    GLOSSARY_TERM_DELETED(200, "Glossary term deleted", "ADP-0013"),
+    STYLE_GUIDE_FETCHED(200, "Style guide retrieved", "ADP-0014"),
+    STYLE_GUIDE_SAVED(200, "Style guide saved", "ADP-0015"),
+    ADAPTATION_INVALID(400, "Invalid adaptation data", "ADP-0400"),
+    ADAPTATION_LOCALE_UNSUPPORTED(400, "That language is not supported for adaptations", "ADP-0401"),
+    ADAPTATION_SOURCE_EMPTY(400, "The original chapter has no text to adapt", "ADP-0402"),
+    GLOSSARY_TERM_INVALID(400, "Invalid glossary term: source and target terms of up to 120 characters and a treatment", "ADP-0403"),
+    ADAPTATION_NOT_FOUND(404, "Adaptation not found", "ADP-0404"),
+    ADAPTATION_NOT_AVAILABLE(404, "This chapter is not available in that language", "ADP-0405"),
+    GLOSSARY_TERM_NOT_FOUND(404, "Glossary term not found", "ADP-0406"),
+    ADAPTATION_CONFLICT(409, "The adaptation changed after you opened it; reload it and try again", "ADP-0409"),
+    ADAPTATION_WRONG_STATE(409, "That action is not possible in the current state of the adaptation", "ADP-0410"),
+    ADAPTATION_STALE_PROPOSAL(409, "This proposal is based on an older original than the current adaptation; it cannot replace it", "ADP-0411"),
+    GLOSSARY_TERM_DUPLICATE(409, "That term is already in the glossary", "ADP-0412"),
+    ADAPTATION_SOURCE_TOO_LARGE(413, "The chapter is too long to adapt automatically", "ADP-0413"),
+    ADAPTATION_LIMIT_REACHED(429, "The daily limit of AI generations has been reached; try again later", "ADP-0429"),
+    ADAPTATION_PROVIDER_FAILED(502, "The AI provider did not answer correctly", "ADP-0502"),
+    ADAPTATION_NOT_CONFIGURED(503, "AI adaptations are not configured: set OPENAI_API_KEY", "ADP-0503");
 
     private final int code;
     private final String message;

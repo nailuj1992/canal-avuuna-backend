@@ -24,6 +24,7 @@ include ':supabase-storage'
 include ':discord-webhook'
 include ':twitch-api'
 include ':rich-text'
+include ':openai-api'
 
 project(':app-service').projectDir = file('./applications/app-service')
 project(':model').projectDir = file('./domain/model')
@@ -36,3 +37,4 @@ project(':supabase-storage').projectDir = file('./infrastructure/driven-adapters
 project(':discord-webhook').projectDir = file('./infrastructure/driven-adapters/discord-webhook')
 project(':twitch-api').projectDir = file('./infrastructure/driven-adapters/twitch-api')
 project(':rich-text').projectDir = file('./infrastructure/driven-adapters/rich-text')
+project(':openai-api').projectDir = file('./infrastructure/driven-adapters/openai-api')
