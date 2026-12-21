@@ -99,6 +99,7 @@ omiten.
 | `POST /api/admin/adaptation-revisions/{revisionId}/approve` · `…/discard` | admin | Aprobar (`editVersion`, `lockVersion`; no publica) · descartar (queda en el historial) |
 | `POST /api/admin/adaptations/{id}/publish` · `…/unpublish` | admin | `{ "lockVersion" }`: publica la vigente aprobada · la retira |
 | `GET /api/admin/stories/{storyId}/adaptation-costs?locale=en` | admin | Costes por capítulo y proyección para lo que falta |
+| `GET /api/admin/adaptation-history[?from=&to=&status=&model=]` | admin | Historial de todas las generaciones con IA (capítulos y títulos): modelo, llamadas, tokens, coste y errores, con totales. `from`/`to` ISO-8601 (por defecto, 30 días; máx. 366) |
 | `GET /api/admin/stories/{storyId}/title-adaptations?locale=en` | admin | Título y descripción del relato y sus libros en inglés: original, propuesta, publicado y generaciones (coste) |
 | `POST /api/admin/title-adaptations/{story\|book}/{id}/{locale}/generate` | admin | La IA propone título y descripción (no publica; registra modelo, tokens y coste; cuenta para el límite diario) |
 | `PUT …/{story\|book}/{id}/{locale}/proposal` · `POST …/publish` · `…/discard` · `…/unpublish` | admin | Propuesta a mano (`title`, `description`, `lockVersion`) · publicar · descartar · retirar (`{ "lockVersion" }`; 409 si cambió) |
@@ -309,6 +310,8 @@ ni capítulos). Desde el editor del capítulo, «Adaptación al inglés»:
   (título de relato o libro, descripción, capítulo) se devuelve en el original español, campo a campo, con su
   `locale`: nunca un error por el idioma. Los enlaces `/share/...?lang=en` y el sitemap llevan al front con
   `?lang=en`, que pone ese selector.
+- **Historial de IA** (Relatos → «Historial de IA»): todas las generaciones de un periodo, filtrables por estado y
+  modelo. Cada generación de capítulo suma sus llamadas (una por bloque y los reintentos); los prompts no se guardan.
 - Las pruebas nunca llaman a OpenAI (proveedor simulado y un servidor HTTP local).
 
 ## Respaldos

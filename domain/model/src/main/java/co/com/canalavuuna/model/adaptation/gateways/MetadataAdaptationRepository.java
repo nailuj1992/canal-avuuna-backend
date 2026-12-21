@@ -10,6 +10,8 @@ import java.util.UUID;
 
 public interface MetadataAdaptationRepository {
 
+    List<MetadataAdaptation> findByIds(Collection<UUID> ids);
+
     Optional<MetadataAdaptation> find(MetadataKind kind, UUID entityId, String targetLocale);
 
     /** Las traducciones a un idioma de esos relatos o libros. */

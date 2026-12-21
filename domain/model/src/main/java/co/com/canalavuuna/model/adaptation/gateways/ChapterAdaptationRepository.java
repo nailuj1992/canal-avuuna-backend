@@ -12,6 +12,8 @@ public interface ChapterAdaptationRepository {
 
     Optional<ChapterAdaptation> findById(UUID id);
 
+    List<ChapterAdaptation> findByIds(Collection<UUID> ids);
+
     Optional<ChapterAdaptation> findByChapterAndLocale(UUID chapterId, String targetLocale);
 
     List<ChapterAdaptation> findByChapter(UUID chapterId);

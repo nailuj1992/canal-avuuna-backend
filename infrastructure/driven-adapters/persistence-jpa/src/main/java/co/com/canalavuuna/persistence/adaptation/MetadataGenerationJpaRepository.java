@@ -11,5 +11,8 @@ public interface MetadataGenerationJpaRepository extends JpaRepository<MetadataG
 
     long countByCreatedAtAfter(Instant since);
 
+    List<MetadataGenerationEntity> findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+            Instant from, Instant to);
+
     List<MetadataGenerationEntity> findByMetadataAdaptationIdInOrderByCreatedAtDesc(Collection<UUID> ids);
 }

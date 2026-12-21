@@ -26,6 +26,9 @@ public interface AdaptationGenerationJpaRepository extends JpaRepository<Adaptat
 
     long countByCreatedAtAfter(Instant since);
 
+    List<AdaptationGenerationEntity> findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
+            Instant from, Instant to);
+
     /**
      * En cola, salvo que la adaptacion ya tenga una activa: el indice unico parcial uq_generation_active lo impide y
      * ON CONFLICT lo convierte en "no inserta" en vez de un error.

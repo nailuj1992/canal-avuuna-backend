@@ -6,6 +6,7 @@ import co.com.canalavuuna.model.adaptation.gateways.MetadataGenerationRepository
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -45,10 +46,19 @@ public class MetadataGenerationRepositoryAdapter implements MetadataGenerationRe
             return List.of();
         }
         return jpa.findByMetadataAdaptationIdInOrderByCreatedAtDesc(ids).stream()
-                .map(e -> new MetadataGeneration(e.getId(), e.getMetadataAdaptationId(), e.getProvider(),
-                        e.getModel(), e.getPromptVersion(), GenerationStatus.valueOf(e.getStatus()),
-                        e.getAttempts(), e.getInputTokens(), e.getOutputTokens(), e.getEstimatedCost(),
-                        e.getErrorMessage(), e.getCreatedAt()))
-                .toList();
+                .map(MetadataGenerationRepositoryAdapter::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<MetadataGeneration> findCreatedBetween(Instant from, Instant to) {
+        return jpa.findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(from, to).stream()
+                .map(MetadataGenerationRepositoryAdapter::toDomain).toList();
+    }
+
+    static MetadataGeneration toDomain(MetadataGenerationEntity e) {
+        return new MetadataGeneration(e.getId(), e.getMetadataAdaptationId(), e.getProvider(), e.getModel(),
+                e.getPromptVersion(), GenerationStatus.valueOf(e.getStatus()), e.getAttempts(), e.getInputTokens(),
+                e.getOutputTokens(), e.getEstimatedCost(), e.getErrorMessage(), e.getCreatedAt());
     }
 }

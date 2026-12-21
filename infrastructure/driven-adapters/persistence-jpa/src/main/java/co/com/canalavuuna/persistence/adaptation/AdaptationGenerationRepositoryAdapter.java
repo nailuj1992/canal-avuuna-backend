@@ -61,6 +61,13 @@ public class AdaptationGenerationRepositoryAdapter implements AdaptationGenerati
 
     @Override
     @Transactional(readOnly = true)
+    public List<AdaptationGeneration> findCreatedBetween(Instant from, Instant to) {
+        return jpa.findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(from, to).stream()
+                .map(AdaptationGenerationRepositoryAdapter::toDomain).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<AdaptationGeneration> findByAdaptations(Collection<UUID> adaptationIds) {
         if (adaptationIds.isEmpty()) {
             return List.of();

@@ -327,6 +327,17 @@ class AdaptationsIntegrationTest {
         assertThat(items.get(0).path("published").path("title").asString()).isEqualTo("The Ashes");
         assertThat(items.get(0).path("publishedOutdated").asBoolean()).isFalse();
 
+        // Historial de IA: la generacion del titulo, con su coste; filtros y fechas invalidas
+        JsonNode history = data(write("GET", "/api/admin/adaptation-history", null, 200));
+        assertThat(history.path("generations").asInt()).isEqualTo(1);
+        assertThat(history.path("entries").get(0).path("kind").asString()).isEqualTo("STORY");
+        assertThat(history.path("entries").get(0).path("title").asString()).isEqualTo("Las cenizas");
+        assertThat(history.path("models").toString()).contains("gpt-fake-2026");
+        assertThat(data(write("GET", "/api/admin/adaptation-history?status=FAILED", null, 200))
+                .path("generations").asInt()).isZero();
+        write("GET", "/api/admin/adaptation-history?from=yesterday", null, 400);
+        write("GET", "/api/admin/adaptation-history?status=LOST", null, 400);
+
         // Compartir y mapa del sitio en ingles
         HttpResponse<String> share = http.send(HttpRequest.newBuilder(uri("/share/saga?lang=en")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
