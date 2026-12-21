@@ -52,8 +52,11 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
     }
 
     private static final Pattern TAG = Pattern.compile("<(/?)([a-z]+)\\s*(/?)>");
-    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]+(?:['’\\-][\\p{L}\\p{N}]+)*");
-    private static final Pattern FENCE = Pattern.compile("^\\s*```(?:json)?\\s*(.*?)\\s*```\\s*$", Pattern.DOTALL);
+    // Cuantificadores posesivos: mismo resultado (letras y separadores no se solapan) sin retroceso.
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]++(?:['’\\-][\\p{L}\\p{N}]++)*+");
+    private static final String FENCE = "```";
+    private static final String CONTENT = "content";
+    private static final String UNITS = "units";
     /** Un fragmento adaptado mucho mas corto que su original huele a resumen o a corte. */
     private static final int SUMMARY_MIN_SOURCE = 200;
     private static final double SUMMARY_MIN_RATIO = 0.3;
@@ -110,7 +113,7 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
                         case "blockquote" -> "quote";
                         default -> container;
                     };
-                    for (JsonNode child : node.path("content")) {
+                    for (JsonNode child : node.path(CONTENT)) {
                         walk(child, inner.isEmpty() ? container : inner);
                     }
                 }
@@ -118,13 +121,11 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
         }
 
         private void textBlock(ObjectNode node, String type, String container) {
-            String markup = inlineMarkup(node.path("content"));
+            String markup = inlineMarkup(node.path(CONTENT));
             if (plainText(markup).isBlank()) {
                 return; // parrafo vacio: se conserva tal cual
             }
-            AdaptationUnit.Kind kind = "heading".equals(type) ? AdaptationUnit.Kind.HEADING
-                    : "list".equals(container) ? AdaptationUnit.Kind.LIST_ITEM
-                    : "quote".equals(container) ? AdaptationUnit.Kind.QUOTE : AdaptationUnit.Kind.PARAGRAPH;
+            AdaptationUnit.Kind kind = kindOf(type, container);
             boolean scene = sceneStart || kind == AdaptationUnit.Kind.HEADING;
             sceneStart = false;
             String id = add(kind, markup, scene);
@@ -134,8 +135,19 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
                     missing = missing == null ? id : missing;
                     return;
                 }
-                node.set("content", inlineNodes(adapted));
+                node.set(CONTENT, inlineNodes(adapted));
             }
+        }
+
+        private static AdaptationUnit.Kind kindOf(String type, String container) {
+            if ("heading".equals(type)) {
+                return AdaptationUnit.Kind.HEADING;
+            }
+            return switch (container) {
+                case "list" -> AdaptationUnit.Kind.LIST_ITEM;
+                case "quote" -> AdaptationUnit.Kind.QUOTE;
+                default -> AdaptationUnit.Kind.PARAGRAPH;
+            };
         }
 
         private void image(ObjectNode node) {
@@ -211,23 +223,28 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
             if (mark == null || !m.group(3).isEmpty()) {
                 throw new InvalidMarkupException("unknown tag <" + m.group(1) + tag + ">");
             }
-            if (closing) {
-                if (open.isEmpty() || !open.getLast().equals(mark)) {
-                    throw new InvalidMarkupException("unbalanced </" + tag + ">");
-                }
-                open.removeLast();
-            } else {
-                if (open.contains(mark)) {
-                    throw new InvalidMarkupException("nested <" + tag + ">");
-                }
-                open.add(mark);
-            }
+            applyTag(open, tag, mark, closing);
         }
         addText(pieces, markup.substring(at), open);
         if (!open.isEmpty()) {
             throw new InvalidMarkupException("unclosed tag for " + open.getLast());
         }
         return pieces;
+    }
+
+    /** Abre o cierra una marca: los cierres deben ir en orden y una marca no se anida en si misma. */
+    private static void applyTag(List<String> open, String tag, String mark, boolean closing) {
+        if (!closing) {
+            if (open.contains(mark)) {
+                throw new InvalidMarkupException("nested <" + tag + ">");
+            }
+            open.add(mark);
+            return;
+        }
+        if (open.isEmpty() || !open.getLast().equals(mark)) {
+            throw new InvalidMarkupException("unbalanced </" + tag + ">");
+        }
+        open.removeLast();
     }
 
     private static void addText(List<Piece> pieces, String raw, List<String> open) {
@@ -298,7 +315,7 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
         strings(root.putArray("previousChapterEnding"), batch.previousChapterEnding());
         strings(root.putArray("precedingOriginal"), batch.precedingOriginal());
         strings(root.putArray("precedingAdapted"), batch.precedingAdapted());
-        ArrayNode units = root.putArray("units");
+        ArrayNode units = root.putArray(UNITS);
         for (AdaptationUnit unit : batch.units()) {
             units.addObject().put("id", unit.id()).put("kind", unit.kind().name()).put("text", unit.markup());
         }
@@ -311,53 +328,71 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
 
     @Override
     public AdaptationReply decodeReply(String text, AdaptationBatch batch) {
-        JsonNode root;
-        try {
-            String body = text == null ? "" : text.strip();
-            Matcher fence = FENCE.matcher(body);
-            root = json.readTree(fence.matches() ? fence.group(1) : body);
-        } catch (JacksonException e) {
-            throw new InvalidMarkupException("the answer is not JSON");
-        }
-        if (root == null || !root.isObject() || !root.path("units").isArray()) {
-            throw new InvalidMarkupException("the answer has no units");
-        }
+        JsonNode root = readReply(text);
         Map<String, AdaptationUnit> expected = new LinkedHashMap<>();
         batch.units().forEach(u -> expected.put(u.id(), u));
         Map<String, String> adapted = new LinkedHashMap<>();
-        for (JsonNode item : root.path("units")) {
+        for (JsonNode item : root.path(UNITS)) {
             String id = item.path("id").asString("");
             AdaptationUnit source = expected.get(id);
             if (source == null || adapted.containsKey(id)) {
                 throw new InvalidMarkupException("unexpected or repeated unit " + truncate(id, 20));
             }
-            String markup = item.path("text").asString(null);
-            validateMarkup(markup);
-            String plain = plainText(markup).strip();
-            String sourcePlain = plainText(source.markup()).strip();
-            if (plain.isEmpty()) {
-                throw new InvalidMarkupException("unit " + id + " is empty");
-            }
-            if (sourcePlain.length() >= SUMMARY_MIN_SOURCE && plain.length() < sourcePlain.length() * SUMMARY_MIN_RATIO) {
-                throw new InvalidMarkupException("unit " + id + " looks summarized or cut");
-            }
-            if (source.kind() == AdaptationUnit.Kind.IMAGE_ALT) {
-                markup = escape(plain);
-            }
-            adapted.put(id, markup);
+            adapted.put(id, adaptedUnit(source, item.path("text").asString(null)));
         }
         if (adapted.size() != expected.size()) {
             String first = expected.keySet().stream().filter(id -> !adapted.containsKey(id)).findFirst().orElse("?");
             throw new InvalidMarkupException("missing unit " + first);
         }
-        String title = null;
-        if (batch.chapterTitle() != null) {
-            title = root.path("title").asString("").strip();
-            if (title.isEmpty() || title.indexOf('<') >= 0) {
-                throw new InvalidMarkupException("missing or invalid title");
-            }
+        return new AdaptationReply(batch.chapterTitle() == null ? null : readTitle(root), adapted);
+    }
+
+    /** El JSON de la respuesta, quitando si viene un bloque {@code ```json ... ```}. */
+    private JsonNode readReply(String text) {
+        JsonNode root;
+        try {
+            root = json.readTree(unfence(text == null ? "" : text.strip()));
+        } catch (JacksonException e) {
+            throw new InvalidMarkupException("the answer is not JSON");
         }
-        return new AdaptationReply(title, adapted);
+        if (root == null || !root.isObject() || !root.path(UNITS).isArray()) {
+            throw new InvalidMarkupException("the answer has no units");
+        }
+        return root;
+    }
+
+    /** Sin expresiones regulares (evita el retroceso en respuestas grandes). */
+    static String unfence(String body) {
+        if (!body.startsWith(FENCE) || !body.endsWith(FENCE) || body.length() < 2 * FENCE.length()) {
+            return body;
+        }
+        String inner = body.substring(FENCE.length(), body.length() - FENCE.length());
+        if (inner.startsWith("json")) {
+            inner = inner.substring(4);
+        }
+        return inner.strip();
+    }
+
+    /** Valida un fragmento adaptado: marcado correcto, no vacio y no resumido. */
+    private String adaptedUnit(AdaptationUnit source, String markup) {
+        validateMarkup(markup);
+        String plain = plainText(markup).strip();
+        String sourcePlain = plainText(source.markup()).strip();
+        if (plain.isEmpty()) {
+            throw new InvalidMarkupException("unit " + source.id() + " is empty");
+        }
+        if (sourcePlain.length() >= SUMMARY_MIN_SOURCE && plain.length() < sourcePlain.length() * SUMMARY_MIN_RATIO) {
+            throw new InvalidMarkupException("unit " + source.id() + " looks summarized or cut");
+        }
+        return source.kind() == AdaptationUnit.Kind.IMAGE_ALT ? escape(plain) : markup;
+    }
+
+    private static String readTitle(JsonNode root) {
+        String title = root.path("title").asString("").strip();
+        if (title.isEmpty() || title.indexOf('<') >= 0) {
+            throw new InvalidMarkupException("missing or invalid title");
+        }
+        return title;
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -385,7 +420,7 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
             return words;
         }
         int words = 0;
-        for (JsonNode child : node.path("content")) {
+        for (JsonNode child : node.path(CONTENT)) {
             words += countWords(child);
         }
         return words;

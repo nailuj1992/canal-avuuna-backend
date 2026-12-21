@@ -25,9 +25,9 @@ final class AdaptationViews {
 
     AdaptationOverview overview(ChapterAdaptation adaptation, int chapterVersion) {
         AdaptationRevision current = find(adaptation.getCurrentRevisionId());
-        AdaptationRevision published = adaptation.getPublishedRevisionId() == null ? null
-                : adaptation.getPublishedRevisionId().equals(adaptation.getCurrentRevisionId()) ? current
-                : find(adaptation.getPublishedRevisionId());
+        UUID publishedId = adaptation.getPublishedRevisionId();
+        AdaptationRevision published = publishedId != null && publishedId.equals(adaptation.getCurrentRevisionId())
+                ? current : find(publishedId);
         List<AdaptationRevision> pending = revisions.findPending(adaptation.getId());
         AdaptationGeneration last = generations.findLatest(adaptation.getId()).orElse(null);
         boolean generating = last != null && last.getStatus().active();

@@ -157,20 +157,9 @@ public class GenerateAdaptationUseCase {
         // Lo ya adaptado de los fragmentos cuyo original no cambio (misma huella), y el titulo si no cambio.
         AdaptationRevision base = generation.getBaseRevisionId() == null ? null
                 : revisions.findById(generation.getBaseRevisionId()).orElse(null);
-        Map<String, String> adapted = new LinkedHashMap<>();
-        String title = null;
-        if (generation.isReuseUnchanged() && base != null) {
-            Map<String, String> previous = reusable(base);
-            for (AdaptationUnit unit : document.units()) {
-                String reused = previous.get(fingerprint(unit));
-                if (reused != null) {
-                    adapted.put(unit.id(), reused);
-                }
-            }
-            if (base.getSourceTitle().equals(source.title())) {
-                title = base.getTitle();
-            }
-        }
+        boolean reuse = generation.isReuseUnchanged() && base != null;
+        Map<String, String> adapted = reuse ? reusedUnits(base, document) : new LinkedHashMap<>();
+        String title = reuse && base.getSourceTitle().equals(source.title()) ? base.getTitle() : null;
         List<AdaptationUnit> pending = document.units().stream().filter(u -> !adapted.containsKey(u.id())).toList();
 
         generation.start(source.version(), chapter.getWordCount(), document.units().size(), adapted.size(),
@@ -192,7 +181,7 @@ public class GenerateAdaptationUseCase {
             AdaptationReply reply = call(generation, batch, context);
             adapted.putAll(reply.units());
             if (withTitle) {
-                title = reply.title() == null || reply.title().isBlank() ? source.title() : reply.title().strip();
+                title = adaptedTitle(reply, source);
             }
             generation.progress(adapted.size());
             generations.save(generation);
@@ -296,9 +285,26 @@ public class GenerateAdaptationUseCase {
         return lines;
     }
 
+    private static String adaptedTitle(AdaptationReply reply, SourceSnapshot source) {
+        return reply.title() == null || reply.title().isBlank() ? source.title() : reply.title().strip();
+    }
+
+    /** Lo adaptado en la version base de los fragmentos cuyo original no cambio (misma huella). */
+    private Map<String, String> reusedUnits(AdaptationRevision base, SegmentedDocument document) {
+        Map<String, String> previous = reusable(base);
+        Map<String, String> adapted = new LinkedHashMap<>();
+        for (AdaptationUnit unit : document.units()) {
+            String reused = previous.get(fingerprint(unit));
+            if (reused != null) {
+                adapted.put(unit.id(), reused);
+            }
+        }
+        return adapted;
+    }
+
     /**
      * Huella del original de cada fragmento -> su version adaptada en la version base, solo si la adaptacion conserva
-     * la estructura de su original (si el administrador añadio o quito parrafos, no se puede emparejar: se adapta todo).
+     * la estructura de su original (si el administrador añadio o quito parrafos, no se puede emparejar: se adapta entero).
      */
     private Map<String, String> reusable(AdaptationRevision base) {
         SegmentedDocument oldSource = codec.segment(base.getSourceContent());

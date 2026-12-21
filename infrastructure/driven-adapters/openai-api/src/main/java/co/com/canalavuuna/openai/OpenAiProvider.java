@@ -31,6 +31,8 @@ public class OpenAiProvider implements AiProvider {
 
     private static final String API = "https://api.openai.com/v1";
     private static final int MAX_ERROR = 200;
+    private static final String MESSAGE = "message";
+    private static final String CONTENT = "content";
 
     private final OpenAiProperties properties;
     private final String apiBase;
@@ -85,9 +87,9 @@ public class OpenAiProvider implements AiProvider {
                 throw new AiProviderException("OpenAI cut the answer at the output limit; lower "
                         + "app.adaptation.chunk-characters or raise app.adaptation.max-output-tokens", false);
             }
-            String content = choice.path("message").path("content").asString(null);
+            String content = choice.path(MESSAGE).path(CONTENT).asString(null);
             if (content == null || content.isBlank()) {
-                String refusal = choice.path("message").path("refusal").asString("");
+                String refusal = choice.path(MESSAGE).path("refusal").asString("");
                 throw new AiProviderException(refusal.isBlank() ? "OpenAI returned an empty answer"
                         : "OpenAI refused: " + truncate(refusal), true);
             }
@@ -103,8 +105,8 @@ public class OpenAiProvider implements AiProvider {
         ObjectNode body = json.createObjectNode();
         body.put("model", properties.model());
         ArrayNode messages = body.putArray("messages");
-        messages.addObject().put("role", "system").put("content", prompt.system());
-        messages.addObject().put("role", "user").put("content", prompt.user());
+        messages.addObject().put("role", "system").put(CONTENT, prompt.system());
+        messages.addObject().put("role", "user").put(CONTENT, prompt.user());
         body.putObject("response_format").put("type", "json_object");
         body.put("max_completion_tokens", prompt.maxOutputTokens());
         return json.writeValueAsString(body);
@@ -130,7 +132,7 @@ public class OpenAiProvider implements AiProvider {
         try {
             JsonNode error = json.readTree(response.body()).path("error");
             code = error.path("code").asString("");
-            message = error.path("message").asString("");
+            message = error.path(MESSAGE).asString("");
         } catch (JacksonException e) {
             // cuerpo no JSON: basta con el estado
         }

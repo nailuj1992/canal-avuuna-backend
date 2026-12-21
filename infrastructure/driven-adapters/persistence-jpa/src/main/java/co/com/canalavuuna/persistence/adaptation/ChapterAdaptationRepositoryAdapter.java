@@ -63,7 +63,7 @@ public class ChapterAdaptationRepositoryAdapter implements ChapterAdaptationRepo
                 .map(ChapterAdaptationRepositoryAdapter::toDomain).orElseThrow();
     }
 
-    /** Todo o nada: si la adaptacion o la version cambiaron, se deshace la transaccion y no queda nada a medias. */
+    /** Atomico: si la adaptacion o la version cambiaron, se deshace la transaccion y no queda nada a medias. */
     @Override
     @Transactional
     public boolean approve(ChapterAdaptation a, int expectedLock, AdaptationRevision r, int expectedEditVersion) {

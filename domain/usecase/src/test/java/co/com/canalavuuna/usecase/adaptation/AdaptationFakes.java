@@ -93,10 +93,14 @@ final class AdaptationFakes {
         public Chapter save(Chapter chapter) { chapters.put(chapter.getId(), chapter); return chapter; }
         public boolean saveText(Chapter chapter, int expectedVersion) { chapters.put(chapter.getId(), chapter); return true; }
         public boolean savePublication(Chapter chapter, Instant previousPublishAt) { return true; }
-        public void savePositions(List<Chapter> all) { }
+        public void savePositions(List<Chapter> all) {
+            // las adaptaciones no dependen de la posicion
+        }
         public void deleteById(UUID id) { chapters.remove(id); }
         public List<ChapterSummary> findUnannounced(Instant now, int limit) { return List.of(); }
-        public void markAnnounced(UUID id, Instant announcedAt) { }
+        public void markAnnounced(UUID id, Instant announcedAt) {
+            // los anuncios no intervienen en las adaptaciones
+        }
     };
 
     static ChapterSummary summary(Chapter c) {

@@ -71,24 +71,50 @@ public class ReportAdaptationCostsUseCase {
                 .findByAdaptations(byChapter.values().stream().map(ChapterAdaptation::getId).toList()).stream()
                 .collect(Collectors.groupingBy(AdaptationGeneration::getAdaptationId));
 
+        Totals totals = new Totals();
         List<ChapterCost> rows = new ArrayList<>();
-        TreeSet<String> models = new TreeSet<>();
-        long totalWords = 0;
-        long pendingWords = 0;
-        long input = 0;
-        long output = 0;
-        int count = 0;
-        BigDecimal total = BigDecimal.ZERO;
-        // Base de la proyeccion: generaciones completas (sin reutilizar parrafos) que terminaron bien.
-        long baseWords = 0;
-        long baseInput = 0;
-        long baseOutput = 0;
-        BigDecimal baseCost = BigDecimal.ZERO;
-
         for (ChapterSummary chapter : storyChapters) {
             ChapterAdaptation adaptation = byChapter.get(chapter.id());
             List<AdaptationGeneration> attempts = adaptation == null ? List.of()
                     : byAdaptation.getOrDefault(adaptation.getId(), List.of());
+            boolean adapted = adaptation != null && adaptation.getCurrentRevisionId() != null;
+            rows.add(totals.add(chapter, bookTitles.get(chapter.bookId()), adapted, attempts));
+        }
+        long baseWords = totals.baseWords;
+        long pendingWords = totals.pendingWords;
+
+        BigDecimal perThousand = null;
+        Long inPerThousand = null;
+        Long outPerThousand = null;
+        BigDecimal projected = null;
+        if (baseWords > 0) {
+            perThousand = totals.baseCost.multiply(THOUSAND).divide(BigDecimal.valueOf(baseWords), MathContext.DECIMAL64)
+                    .setScale(6, RoundingMode.HALF_UP);
+            inPerThousand = Math.round(totals.baseInput * 1000.0 / baseWords);
+            outPerThousand = Math.round(totals.baseOutput * 1000.0 / baseWords);
+            projected = perThousand.multiply(BigDecimal.valueOf(pendingWords)).divide(THOUSAND, MathContext.DECIMAL64)
+                    .setScale(4, RoundingMode.HALF_UP);
+        }
+        return new AdaptationCostReport(storyId, locale, rows, totals.totalWords, totals.count, totals.input,
+                totals.output, totals.total, perThousand, inPerThousand, outPerThousand, pendingWords, projected,
+                List.copyOf(totals.models), settings.pricesConfigured());
+    }
+
+    /** Sumas del relato y base de la proyeccion (generaciones completas, sin reutilizar parrafos, que terminaron bien). */
+    private static final class Totals {
+        private final TreeSet<String> models = new TreeSet<>();
+        private long totalWords;
+        private long pendingWords;
+        private long input;
+        private long output;
+        private int count;
+        private BigDecimal total = BigDecimal.ZERO;
+        private long baseWords;
+        private long baseInput;
+        private long baseOutput;
+        private BigDecimal baseCost = BigDecimal.ZERO;
+
+        ChapterCost add(ChapterSummary chapter, String bookTitle, boolean adapted, List<AdaptationGeneration> attempts) {
             long in = 0;
             long out = 0;
             int succeeded = 0;
@@ -102,19 +128,11 @@ public class ReportAdaptationCostsUseCase {
                 }
                 if (g.getStatus() == GenerationStatus.SUCCEEDED) {
                     succeeded++;
-                    if (g.getSegmentsReused() == 0 && g.getSourceWords() > 0) {
-                        baseWords += g.getSourceWords();
-                        baseInput += g.getInputTokens();
-                        baseOutput += g.getOutputTokens();
-                        baseCost = baseCost.add(g.getEstimatedCost());
-                    }
+                    addToBase(g);
                 }
             }
             String lastModel = attempts.stream().max(Comparator.comparing(AdaptationGeneration::getCreatedAt))
                     .map(AdaptationGeneration::getModel).orElse(null);
-            boolean adapted = adaptation != null && adaptation.getCurrentRevisionId() != null;
-            rows.add(new ChapterCost(chapter.id(), bookTitles.get(chapter.bookId()), chapter.title(),
-                    chapter.wordCount(), adapted, attempts.size(), succeeded, in, out, cost, lastModel));
             totalWords += chapter.wordCount();
             if (!adapted) {
                 pendingWords += chapter.wordCount();
@@ -123,22 +141,17 @@ public class ReportAdaptationCostsUseCase {
             output += out;
             count += attempts.size();
             total = total.add(cost);
+            return new ChapterCost(chapter.id(), bookTitle, chapter.title(), chapter.wordCount(), adapted,
+                    attempts.size(), succeeded, in, out, cost, lastModel);
         }
 
-        BigDecimal perThousand = null;
-        Long inPerThousand = null;
-        Long outPerThousand = null;
-        BigDecimal projected = null;
-        if (baseWords > 0) {
-            perThousand = baseCost.multiply(THOUSAND).divide(BigDecimal.valueOf(baseWords), MathContext.DECIMAL64)
-                    .setScale(6, RoundingMode.HALF_UP);
-            inPerThousand = Math.round(baseInput * 1000.0 / baseWords);
-            outPerThousand = Math.round(baseOutput * 1000.0 / baseWords);
-            projected = perThousand.multiply(BigDecimal.valueOf(pendingWords)).divide(THOUSAND, MathContext.DECIMAL64)
-                    .setScale(4, RoundingMode.HALF_UP);
+        private void addToBase(AdaptationGeneration g) {
+            if (g.getSegmentsReused() == 0 && g.getSourceWords() > 0) {
+                baseWords += g.getSourceWords();
+                baseInput += g.getInputTokens();
+                baseOutput += g.getOutputTokens();
+                baseCost = baseCost.add(g.getEstimatedCost());
+            }
         }
-        return new AdaptationCostReport(storyId, locale, rows, totalWords, count, input, output, total, perThousand,
-                inPerThousand, outPerThousand, pendingWords, projected, List.copyOf(models),
-                settings.pricesConfigured());
     }
 }
