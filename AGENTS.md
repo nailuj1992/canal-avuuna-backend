@@ -85,6 +85,7 @@ enable `baseline-on-migrate` or Flyway `clean`.
 | `youtube` (announcements) | `upload_announcement` | V9 |
 | `twitch` | `subscription` (EventSub, one row) | V9 |
 | `twitch` (clips) | `channel` (one row), `clip`, `hidden_clip`, `clip_sync` (one row) | V10 |
+| `adaptation` | `chapter_adaptation` (one per chapter + locale), `revision`, `generation`, `glossary_term`, `style_guide` — AI English adaptations; `chapter_id` has no cross-schema FK | V15 |
 | `sync` | `session`, `block_chunk`, `image` (staged bytes), `chapter_draft` — manuscript sync, purged after apply/cancel/expiry (the session and its report stay as history); plus `stories.story.revision` (+ triggers) and `stories.image.sha256` | V12, V13 |
 
 Add each new schema to `spring.flyway.schemas` in `application.yaml`. Qualify every object in a migration with its
@@ -275,6 +276,38 @@ CONFLICT the admin resolves).
 - Markers: a chapter heading with the Word bookmark `ca-<chapter uuid>` matches that chapter directly. The browser
   writes them into the admin's own `.docx` (`front: src/sync/docx-markers.ts`, from `headingSeq` + `targetId` of the
   report, only if the file's SHA-256 is the one synced); the back never receives the file.
+
+## AI adaptations (English)
+
+Spanish is always the original; English is a versioned adaptation per chapter (`ChapterAdaptation` + `AdaptationRevision`
++ `AdaptationGeneration`). **Principles (do not change):** an AI answer never touches `stories.chapter`; generating
+only creates a PROPOSED revision; approving makes it current but does not publish; publishing is a separate explicit
+step; approved revisions are immutable (edits go into a new MANUAL draft); nothing is deleted (discard/supersede keep
+history).
+
+- Status is **derived** (`AdaptationStatus.of`), never stored. OUTDATED = current revision's `source_version` <
+  `stories.chapter.version` (every text edit or sync apply bumps it). Public reads of an outdated adaptation still work
+  and carry `adaptation.outdated=true`.
+- Concurrency: one active generation per adaptation (partial unique index `uq_generation_active` + `ON CONFLICT DO
+  NOTHING`); `claim` is a conditional QUEUED→RUNNING update; a generation uses the Spanish **at run time**; a proposal
+  from an older original cannot be approved over a newer current one (409 `ADP-0411`); approving supersedes older
+  proposals; edits/approve/publish are conditional on `edit_version` / `lock_version` (409 `ADP-0409`).
+- Worker: `AdaptationConfig` (virtual-thread pool, `app.adaptation.concurrency`); the DB rows are the queue;
+  `recover()` on `ApplicationReadyEvent`. No external queue (single Railway instance).
+- Provider: `AiProvider` gateway, `openai-api` module (`OpenAiProvider`, official Chat Completions, JSON mode). The key
+  is only `OPENAI_API_KEY`; never log or return it (401/403 use a fixed message). Swap providers by adding another
+  `AiProvider` adapter.
+- Prompt: `AdaptationPromptBuilder` (`PROMPT_VERSION`; bump it when the rules change) + style guide + glossary terms
+  present in the batch + context (previous units, previous chapter's ending). `TiptapAdaptationCodec` segments the
+  Tiptap JSON into units with inline markup `<b><i><u><s><br/>` and rebuilds from the ORIGINAL structure (attrs,
+  images, lists, rules kept); replies are validated (exact ids, valid markup, not summarized) and retried. If the
+  editor schema gains an inline mark or block, update the codec too.
+- Costs: each call records responding model, tokens and `AdaptationSettings.cost` (prices from config);
+  `ReportAdaptationCostsUseCase` projects the rest from full (non-reused) generations.
+- Tests: `usecase/adaptation` (in-memory fakes), `TiptapAdaptationCodecTest`, `OpenAiProviderTest` (local HTTP server),
+  `AdaptationsIntegrationTest` (fake `@Primary AiProvider`). Never call the real API in tests.
+- Not covered yet: adaptations are not in backups; deleting a chapter leaves its adaptation rows orphaned (no FK);
+  `/share` and the sitemap are Spanish only.
 
 ## Phase 6 (polish)
 

@@ -74,7 +74,7 @@ omiten.
 | `PUT /api/admin/links/order` | admin | Nuevo orden: `{ "ids": [...] }` con todos los ids exactamente una vez (si no, 409 `LNK-0409`) |
 | `GET /api/public/stories` | público | Relatos con algo publicado: totales y fecha del último capítulo (caché 60 s) |
 | `GET /api/public/stories/{storySlug}` | público | Un relato con sus libros y capítulos publicados en orden de lectura |
-| `GET /api/public/stories/{storySlug}/{bookSlug}/{chapterSlug}` | público | Un capítulo publicado con anterior/siguiente dentro del relato; borradores y programados dan 404 |
+| `GET /api/public/stories/{storySlug}/{bookSlug}/{chapterSlug}[?locale=en]` | público | Un capítulo publicado con anterior/siguiente dentro del relato; borradores y programados dan 404. Con `locale=en`, la adaptación al inglés publicada (404 `ADP-0405` si no hay); siempre trae `locale` y `availableLocales` |
 | `GET /api/admin/stories` | admin | Todos los relatos con sus libros y capítulos y su estado (borrador, programado, publicado) |
 | `POST /api/admin/stories`, `PUT/DELETE /api/admin/stories/{storyId}`, `PUT /api/admin/stories/order` | admin | Relatos (solo se borran vacíos) |
 | `POST /api/admin/stories/{storyId}/books`, `PUT /api/admin/stories/{storyId}/books/order` | admin | Crea y ordena libros (un prólogo y un epílogo como máximo por relato; 409 `STY-0459`) |
@@ -87,6 +87,20 @@ omiten.
 | `POST /api/admin/books/{bookId}/chapters`, `PUT /api/admin/books/{bookId}/chapters/order` | admin | Crea (como borrador) y ordena capítulos |
 | `GET/PUT/DELETE /api/admin/chapters/{chapterId}` | admin | Lee, guarda (con `version`; 409 si cambió en otro lado) o borra un capítulo |
 | `PUT /api/admin/chapters/{chapterId}/publication` | admin | `{ "mode": "DRAFT" \| "NOW" \| "SCHEDULE", "publishAt": "ISO-8601" }` |
+| `GET /api/admin/adaptations/settings` | admin | Si la IA está configurada, proveedor, modelo, idiomas, límite diario y si hay precios |
+| `GET /api/admin/chapters/{chapterId}/adaptations` | admin | Adaptaciones del capítulo (una por idioma) con su estado derivado |
+| `POST /api/admin/chapters/{chapterId}/adaptations` | admin | `{ "locale": "en", "reuseUnchanged": true }`: pide una generación (202; en segundo plano). Si ya hay una en curso devuelve esa |
+| `POST /api/admin/chapters/{chapterId}/adaptation-drafts` | admin | `{ "locale": "en" }`: primer borrador manual (sin IA) |
+| `GET /api/admin/adaptations/{id}` · `GET …/{id}/source` | admin | Estado, vigente, publicada, propuestas y última generación · el original actual |
+| `POST /api/admin/adaptations/{id}/generations` · `GET …/{id}/generations` | admin | Regenerar (202) · historial de generaciones con modelo, tokens y coste |
+| `GET /api/admin/adaptation-generations/{generationId}` | admin | Progreso de una generación |
+| `GET /api/admin/adaptations/{id}/revisions` · `POST …/{id}/revisions` | admin | Historial de versiones · borrador manual (`{ "baseRevisionId" }` opcional) |
+| `GET/PUT /api/admin/adaptation-revisions/{revisionId}` | admin | Lee · edita una propuesta (`title`, `content`, `editVersion`; 409 si cambió) |
+| `POST /api/admin/adaptation-revisions/{revisionId}/approve` · `…/discard` | admin | Aprobar (`editVersion`, `lockVersion`; no publica) · descartar (queda en el historial) |
+| `POST /api/admin/adaptations/{id}/publish` · `…/unpublish` | admin | `{ "lockVersion" }`: publica la vigente aprobada · la retira |
+| `GET /api/admin/stories/{storyId}/adaptation-costs?locale=en` | admin | Costes por capítulo y proyección para lo que falta |
+| `GET/POST /api/admin/adaptation-glossary`, `PUT/DELETE …/{termId}` | admin | Glosario de términos |
+| `GET/PUT /api/admin/adaptation-style-guides/{locale}` | admin | Guía de estilo (`version`; 409 si cambió) |
 | `POST /api/admin/images` | admin | Sube una imagen (multipart `file`; JPEG/PNG/WebP/GIF, máx. 5 MB) a Supabase Storage y devuelve su URL |
 
 Respuestas con el sobre `{ code, message, data }`; mensajes en inglés o en español según `Accept-Language`.
@@ -129,6 +143,10 @@ aceptan imágenes de ese bucket. Las imágenes que quites de un capítulo siguen
 | `SUPABASE_SERVICE_KEY` | clave secreta de Supabase (secreta; ver "Imágenes de los relatos") |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | opcional: aplicación de Discord para conectar los canales de anuncios desde el panel (el secreto es secreto; ver "Anuncios en Discord") |
 | `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` | opcional: aplicación de Twitch para anunciar los directos (el secreto es secreto; ver "Directos de Twitch") |
+| `OPENAI_API_KEY` | opcional: clave de la API de OpenAI para las adaptaciones al inglés (secreta; sin ella, la IA queda desactivada) |
+| `OPENAI_MODEL` · `OPENAI_TIMEOUT` | opcional: modelo (por defecto `gpt-4.1`) · tiempo máximo por llamada (por defecto `PT5M`) |
+| `ADAPTATION_INPUT_PRICE_PER_MILLION` · `ADAPTATION_OUTPUT_PRICE_PER_MILLION` | opcional: USD por millón de tokens de entrada/salida del modelo elegido, para el coste estimado (sin ellos, 0) |
+| `ADAPTATION_MAX_GENERATIONS_PER_DAY` · `ADAPTATION_MAX_SOURCE_CHARACTERS` · `ADAPTATION_CHUNK_CHARACTERS` · `ADAPTATION_MAX_OUTPUT_TOKENS` | opcional: límites (30 por 24 h · 200 000 caracteres · 12 000 por llamada · 16 000 tokens de salida) |
 
 La imagen arranca con el perfil `prod`, que se niega a iniciar si falta alguna de estas condiciones (secreto corto,
 cookie sin `Secure`, lista de permitidos vacía, URLs sin https o credenciales de GitHub vacías).
@@ -260,6 +278,27 @@ modificado, sin cambios, ausente o conflicto), compara el texto lado a lado, res
   (marcadores) del PDF y el tamaño de letra, y se quitan cabeceras, pies y números de página repetidos.
 - Límites y umbrales en `application.yaml` (`app.sync.*`, incluido `max-pages` para PDF). Lo subido se borra al aplicar, al cancelar o al vencer la
   sesión.
+
+## Adaptaciones al inglés (IA)
+
+El español es siempre el original; el inglés es una adaptación de cada capítulo, con versiones (no se duplican libros
+ni capítulos). Desde el editor del capítulo, «Adaptación al inglés»:
+
+- **Generar** crea una **propuesta**: nunca cambia el español ni sustituye la versión vigente. Corre en segundo plano
+  (concurrencia 2; las pendientes se retoman al reiniciar y las que estaban en curso quedan fallidas). Una petición
+  repetida mientras hay otra en curso devuelve la misma; hay un límite diario.
+- **Revisar** en la vista bilingüe (español de referencia, inglés editable), con diferencias entre versiones en
+  inglés y entre versiones del original. **Aprobar** la convierte en vigente (no publica); **publicar** es otro paso.
+- Si el español cambia, el inglés publicado no se toca: la adaptación queda **desactualizada** (los lectores ven un
+  aviso) hasta aprobar y publicar una nueva. Al regenerar se reutilizan los párrafos cuyo original no cambió, con
+  sus correcciones editoriales, y solo se envía a la IA lo nuevo.
+- Cada generación registra **proveedor, modelo que respondió, tokens de entrada y salida, palabras y coste estimado**
+  (con los precios `ADAPTATION_*_PRICE_PER_MILLION`; consúltalos en la página de precios de OpenAI para el modelo
+  elegido). «Costes de adaptación» (página del relato) suma por capítulo y proyecta lo que costaría el resto con el
+  coste medio por palabra observado: adapta unos capítulos de muestra antes de traducir toda la obra.
+- Glosario y guía de estilo se editan en el panel (Relatos → «Glosario y guía de estilo») y viven en la base
+  (esquema `adaptation`, V15, con unos términos y una guía de ejemplo para revisar).
+- Las pruebas nunca llaman a OpenAI (proveedor simulado y un servidor HTTP local).
 
 ## Respaldos
 
