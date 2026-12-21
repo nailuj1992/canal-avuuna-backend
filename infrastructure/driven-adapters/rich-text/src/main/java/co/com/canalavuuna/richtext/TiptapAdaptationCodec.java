@@ -347,6 +347,33 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
         return new AdaptationReply(batch.chapterTitle() == null ? null : readTitle(root), adapted);
     }
 
+    @Override
+    public String encodeFields(Map<String, String> fields) {
+        ObjectNode root = json.createObjectNode();
+        fields.forEach(root::put);
+        return json.writeValueAsString(root);
+    }
+
+    @Override
+    public Map<String, String> decodeFields(String text) {
+        JsonNode root;
+        try {
+            root = json.readTree(unfence(text == null ? "" : text.strip()));
+        } catch (JacksonException e) {
+            throw new InvalidMarkupException("the answer is not JSON");
+        }
+        if (root == null || !root.isObject()) {
+            throw new InvalidMarkupException("the answer is not a JSON object");
+        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonNode> field : root.properties()) {
+            if (field.getValue().isString()) {
+                fields.put(field.getKey(), field.getValue().asString());
+            }
+        }
+        return fields;
+    }
+
     /** El JSON de la respuesta, quitando si viene un bloque {@code ```json ... ```}. */
     private JsonNode readReply(String text) {
         JsonNode root;

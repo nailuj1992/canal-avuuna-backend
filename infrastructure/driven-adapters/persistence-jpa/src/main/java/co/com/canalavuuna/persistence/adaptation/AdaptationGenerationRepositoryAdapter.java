@@ -18,9 +18,12 @@ public class AdaptationGenerationRepositoryAdapter implements AdaptationGenerati
     private static final List<String> ACTIVE = List.of(GenerationStatus.QUEUED.name(), GenerationStatus.RUNNING.name());
 
     private final AdaptationGenerationJpaRepository jpa;
+    private final MetadataGenerationJpaRepository metadataJpa;
 
-    public AdaptationGenerationRepositoryAdapter(AdaptationGenerationJpaRepository jpa) {
+    public AdaptationGenerationRepositoryAdapter(AdaptationGenerationJpaRepository jpa,
+                                                 MetadataGenerationJpaRepository metadataJpa) {
         this.jpa = jpa;
+        this.metadataJpa = metadataJpa;
     }
 
     @Override
@@ -106,7 +109,8 @@ public class AdaptationGenerationRepositoryAdapter implements AdaptationGenerati
     @Override
     @Transactional(readOnly = true)
     public long countCreatedSince(Instant since) {
-        return jpa.countByCreatedAtAfter(since);
+        // Capitulos y titulos de relatos y libros comparten el limite diario.
+        return jpa.countByCreatedAtAfter(since) + metadataJpa.countByCreatedAtAfter(since);
     }
 
     static AdaptationGeneration toDomain(AdaptationGenerationEntity e) {

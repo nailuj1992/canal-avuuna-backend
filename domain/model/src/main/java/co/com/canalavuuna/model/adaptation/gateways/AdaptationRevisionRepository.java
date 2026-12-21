@@ -2,7 +2,9 @@ package co.com.canalavuuna.model.adaptation.gateways;
 
 import co.com.canalavuuna.model.adaptation.AdaptationRevision;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -12,6 +14,9 @@ public interface AdaptationRevisionRepository {
     AdaptationRevision insert(AdaptationRevision revision);
 
     Optional<AdaptationRevision> findById(UUID id);
+
+    /** Solo los titulos de esas versiones, por id (indices publicos: sin cargar los textos). */
+    Map<UUID, String> findTitles(Collection<UUID> ids);
 
     /** Todas las versiones de una adaptacion, de la mas nueva a la mas antigua (historial). */
     List<AdaptationRevision> findByAdaptation(UUID adaptationId);

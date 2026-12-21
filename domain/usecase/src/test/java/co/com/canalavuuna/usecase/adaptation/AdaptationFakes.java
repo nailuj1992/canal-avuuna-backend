@@ -10,6 +10,9 @@ import co.com.canalavuuna.model.adaptation.AiPrompt;
 import co.com.canalavuuna.model.adaptation.ChapterAdaptation;
 import co.com.canalavuuna.model.adaptation.GenerationStatus;
 import co.com.canalavuuna.model.adaptation.GlossaryTerm;
+import co.com.canalavuuna.model.adaptation.MetadataAdaptation;
+import co.com.canalavuuna.model.adaptation.MetadataGeneration;
+import co.com.canalavuuna.model.adaptation.MetadataKind;
 import co.com.canalavuuna.model.adaptation.RebuiltDocument;
 import co.com.canalavuuna.model.adaptation.RevisionStatus;
 import co.com.canalavuuna.model.adaptation.SegmentedDocument;
@@ -22,6 +25,8 @@ import co.com.canalavuuna.model.adaptation.gateways.AdaptationRevisionRepository
 import co.com.canalavuuna.model.adaptation.gateways.AiProvider;
 import co.com.canalavuuna.model.adaptation.gateways.ChapterAdaptationRepository;
 import co.com.canalavuuna.model.adaptation.gateways.GlossaryRepository;
+import co.com.canalavuuna.model.adaptation.gateways.MetadataAdaptationRepository;
+import co.com.canalavuuna.model.adaptation.gateways.MetadataGenerationRepository;
 import co.com.canalavuuna.model.adaptation.gateways.StyleGuideRepository;
 import co.com.canalavuuna.model.story.Book;
 import co.com.canalavuuna.model.story.Chapter;
@@ -111,6 +116,8 @@ final class AdaptationFakes {
     final Map<UUID, ChapterAdaptation> adaptations = new LinkedHashMap<>();
     final Map<UUID, AdaptationRevision> revisions = new LinkedHashMap<>();
     final Map<UUID, AdaptationGeneration> generations = new LinkedHashMap<>();
+    final Map<UUID, MetadataAdaptation> metadata = new LinkedHashMap<>();
+    final List<MetadataGeneration> metadataGenerations = new ArrayList<>();
     final Map<UUID, GlossaryTerm> terms = new LinkedHashMap<>();
     final Map<String, StyleGuide> guides = new HashMap<>();
 
@@ -168,6 +175,11 @@ final class AdaptationFakes {
         }
         public Optional<AdaptationRevision> findById(UUID id) {
             return Optional.ofNullable(revisions.get(id)).map(r -> r.toBuilder().build());
+        }
+        public Map<UUID, String> findTitles(Collection<UUID> ids) {
+            Map<UUID, String> titles = new HashMap<>();
+            ids.stream().filter(revisions::containsKey).forEach(id -> titles.put(id, revisions.get(id).getTitle()));
+            return titles;
         }
         public List<AdaptationRevision> findByAdaptation(UUID adaptationId) {
             return revisions.values().stream().filter(r -> r.getAdaptationId().equals(adaptationId))
@@ -229,7 +241,43 @@ final class AdaptationFakes {
         }
         public void save(AdaptationGeneration g) { generations.put(g.getId(), g.toBuilder().build()); }
         public long countCreatedSince(Instant since) {
-            return generations.values().stream().filter(g -> g.getCreatedAt().isAfter(since)).count();
+            return generations.values().stream().filter(g -> g.getCreatedAt().isAfter(since)).count()
+                    + metadataGenerations.stream().filter(g -> g.createdAt().isAfter(since)).count();
+        }
+    };
+
+    // ------------------------------------------------------------------ titulos de relatos y libros
+    final MetadataAdaptationRepository metadataRepository = new MetadataAdaptationRepository() {
+        public Optional<MetadataAdaptation> find(MetadataKind kind, UUID entityId, String locale) {
+            return metadata.values().stream().filter(m -> m.getKind() == kind && m.getEntityId().equals(entityId)
+                    && m.getTargetLocale().equals(locale)).findFirst().map(m -> m.toBuilder().build());
+        }
+        public List<MetadataAdaptation> findByEntities(MetadataKind kind, Collection<UUID> ids, String locale) {
+            return metadata.values().stream().filter(m -> m.getKind() == kind && ids.contains(m.getEntityId())
+                    && m.getTargetLocale().equals(locale)).map(m -> m.toBuilder().build()).toList();
+        }
+        public MetadataAdaptation createIfAbsent(MetadataAdaptation m) {
+            return find(m.getKind(), m.getEntityId(), m.getTargetLocale()).orElseGet(() -> {
+                metadata.put(m.getId(), m.toBuilder().build());
+                return m.toBuilder().build();
+            });
+        }
+        public boolean save(MetadataAdaptation m, int expectedLock) {
+            if (metadata.get(m.getId()).getLockVersion() != expectedLock) {
+                return false;
+            }
+            metadata.put(m.getId(), m.toBuilder().build());
+            return true;
+        }
+    };
+
+    final MetadataGenerationRepository metadataGenerationRepository = new MetadataGenerationRepository() {
+        public void insert(MetadataGeneration g) {
+            metadataGenerations.add(g);
+        }
+        public List<MetadataGeneration> findByAdaptations(Collection<UUID> ids) {
+            return metadataGenerations.stream().filter(g -> ids.contains(g.metadataAdaptationId()))
+                    .sorted(Comparator.comparing(MetadataGeneration::createdAt).reversed()).toList();
         }
     };
 
@@ -344,6 +392,27 @@ final class AdaptationFakes {
                 throw new InvalidMarkupException("missing title");
             }
             return new AdaptationReply(title, units);
+        }
+
+        /** Una linea "clave=valor" por campo (el proveedor simulado antepone "EN " a cada valor). */
+        public String encodeFields(Map<String, String> fields) {
+            StringBuilder out = new StringBuilder();
+            fields.forEach((key, value) -> out.append(key).append('=').append(value).append('\n'));
+            return out.toString();
+        }
+
+        public Map<String, String> decodeFields(String text) {
+            Map<String, String> fields = new LinkedHashMap<>();
+            for (String line : text.split("\n")) {
+                int eq = line.indexOf('=');
+                if (eq > 0) {
+                    fields.put(line.substring(0, eq), line.substring(eq + 1));
+                }
+            }
+            if (fields.isEmpty()) {
+                throw new InvalidMarkupException("no fields");
+            }
+            return fields;
         }
     }
 

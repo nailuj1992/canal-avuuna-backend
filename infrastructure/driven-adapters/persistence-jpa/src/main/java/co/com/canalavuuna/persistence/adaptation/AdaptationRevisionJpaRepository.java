@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,6 +15,10 @@ public interface AdaptationRevisionJpaRepository extends JpaRepository<Adaptatio
     List<AdaptationRevisionEntity> findByAdaptationIdOrderByNumberDesc(UUID adaptationId);
 
     List<AdaptationRevisionEntity> findByAdaptationIdAndStatusOrderByNumberDesc(UUID adaptationId, String status);
+
+    /** Id y titulo de esas versiones (sin cargar los textos). */
+    @Query("select r.id, r.title from AdaptationRevisionEntity r where r.id in :ids")
+    List<Object[]> findTitles(@Param("ids") Collection<UUID> ids);
 
     @Query("select coalesce(max(r.number), 0) from AdaptationRevisionEntity r where r.adaptationId = :adaptationId")
     int maxNumber(@Param("adaptationId") UUID adaptationId);

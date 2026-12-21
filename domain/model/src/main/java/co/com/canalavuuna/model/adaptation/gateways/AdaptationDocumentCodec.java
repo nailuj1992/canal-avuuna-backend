@@ -39,4 +39,14 @@ public interface AdaptationDocumentCodec {
      * @throws co.com.canalavuuna.model.adaptation.exceptions.InvalidMarkupException si no cumple
      */
     AdaptationReply decodeReply(String json, AdaptationBatch batch);
+
+    /** Un objeto JSON plano de textos (peticion de titulos y descripciones). */
+    String encodeFields(Map<String, String> fields);
+
+    /**
+     * Los campos de texto de un objeto JSON (respuesta de titulos y descripciones; acepta un bloque ```json).
+     *
+     * @throws co.com.canalavuuna.model.adaptation.exceptions.InvalidMarkupException si no es un objeto JSON
+     */
+    Map<String, String> decodeFields(String json);
 }
