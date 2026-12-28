@@ -32,11 +32,13 @@ public interface AdaptationDocumentCodec {
     String encodeBatch(AdaptationBatch batch);
 
     /**
-     * Lee y valida la respuesta de la IA: JSON con {@code title} (si se pidio) y {@code units} [{id, text}]. Deben
-     * estar exactamente los fragmentos pedidos, cada uno con un marcado valido y sin quedar vacio si el original no lo
-     * estaba.
+     * Lee y valida la respuesta de la IA: JSON con {@code title} (si se pidio) y {@code units} [{id, text}]. Cada
+     * fragmento debe tener un marcado valido y no quedar vacio ni resumido. Los que faltan o no cumplen van en
+     * {@link AdaptationReply#problems()} (se vuelven a pedir solos); los validos se aceptan.
      *
-     * @throws co.com.canalavuuna.model.adaptation.exceptions.InvalidMarkupException si no cumple
+     * @throws co.com.canalavuuna.model.adaptation.exceptions.InvalidMarkupException si la respuesta entera no cumple
+     *                                                                               (no es JSON, ids desconocidos o
+     *                                                                               repetidos, falta el titulo)
      */
     AdaptationReply decodeReply(String json, AdaptationBatch batch);
 

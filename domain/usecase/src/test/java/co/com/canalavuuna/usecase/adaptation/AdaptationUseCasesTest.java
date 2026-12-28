@@ -189,6 +189,49 @@ class AdaptationUseCasesTest {
     }
 
     @Test
+    void aUnitTheAiLeavesOutIsAskedForAloneAndTheRestIsKept() {
+        // La IA omite u2 en la primera respuesta (lo que fallaba con "missing unit")
+        ai.answers.add(user -> AdaptationFakes.FakeAi.translate(user).replaceAll("(?m)^u2=.*\n", ""));
+
+        AdaptationGeneration done = generateNow();
+
+        assertThat(done.getStatus()).isEqualTo(GenerationStatus.SUCCEEDED);
+        assertThat(done.getAttempts()).isEqualTo(2);
+        String retry = ai.prompts.get(1).user();
+        assertThat(retry).contains("u2=La Legión Ardiente llegó a Argus").doesNotContain("u1=").doesNotContain("u3=")
+                .doesNotContain("title=");
+        AdaptationRevision proposal = fakes.revisionRepository.findById(done.getRevisionId()).orElseThrow();
+        assertThat(proposal.getTitle()).isEqualTo("EN El viaje");
+        assertThat(proposal.getContent()).isEqualTo("EN Hola mundo\nEN La Legión Ardiente llegó a Argus\nEN Fin");
+    }
+
+    @Test
+    void aUnitThatKeepsFailingFailsTheGenerationNamingIt() {
+        for (int i = 0; i < 3; i++) {
+            ai.answers.add(user -> AdaptationFakes.FakeAi.translate(user).replaceAll("(?m)^u2=.*\n", ""));
+        }
+
+        AdaptationGeneration done = generateNow();
+
+        assertThat(done.getStatus()).isEqualTo(GenerationStatus.FAILED);
+        assertThat(done.getErrorMessage()).contains("missing unit u2");
+        assertThat(ai.prompts).hasSize(3);
+        assertThat(fakes.revisions).isEmpty();
+    }
+
+    @Test
+    void unitsWithoutLettersAreKeptAsTheyAreWithoutTheAi() {
+        editSpanish("Hola mundo\n***\n…\nFin", 2);
+
+        AdaptationGeneration done = generateNow();
+
+        assertThat(done.getStatus()).isEqualTo(GenerationStatus.SUCCEEDED);
+        assertThat(ai.prompts.getFirst().user()).doesNotContain("***").doesNotContain("…");
+        assertThat(fakes.revisionRepository.findById(done.getRevisionId()).orElseThrow().getContent())
+                .isEqualTo("EN Hola mundo\n***\n…\nEN Fin");
+    }
+
+    @Test
     void aPermanentProviderErrorFailsTheGenerationWithoutProposal() {
         ai.failures.add(new AiProviderException("OpenAI rejected the API key (401)", false));
 

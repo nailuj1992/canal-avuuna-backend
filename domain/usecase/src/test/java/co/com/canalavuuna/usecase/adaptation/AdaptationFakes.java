@@ -385,6 +385,7 @@ final class AdaptationFakes {
 
         public AdaptationReply decodeReply(String text, AdaptationBatch batch) {
             Map<String, String> units = new LinkedHashMap<>();
+            Map<String, String> problems = new LinkedHashMap<>();
             String title = null;
             for (String line : text.split("\n")) {
                 int eq = line.indexOf('=');
@@ -395,20 +396,26 @@ final class AdaptationFakes {
                 String value = line.substring(eq + 1);
                 if (key.equals("title")) {
                     title = value;
+                } else if (batch.units().stream().noneMatch(u -> u.id().equals(key))) {
+                    throw new InvalidMarkupException("unexpected unit " + key);
                 } else {
-                    validateMarkup(value);
-                    units.put(key, value);
+                    try {
+                        validateMarkup(value);
+                        units.put(key, value);
+                    } catch (InvalidMarkupException e) {
+                        problems.put(key, "unit " + key + ": " + e.getMessage());
+                    }
                 }
             }
             for (AdaptationUnit u : batch.units()) {
-                if (!units.containsKey(u.id())) {
-                    throw new InvalidMarkupException("missing unit " + u.id());
+                if (!units.containsKey(u.id()) && !problems.containsKey(u.id())) {
+                    problems.put(u.id(), "missing unit " + u.id());
                 }
             }
             if (batch.chapterTitle() != null && title == null) {
                 throw new InvalidMarkupException("missing title");
             }
-            return new AdaptationReply(title, units);
+            return new AdaptationReply(title, units, problems);
         }
 
         /** Una linea "clave=valor" por campo (el proveedor simulado antepone "EN " a cada valor). */

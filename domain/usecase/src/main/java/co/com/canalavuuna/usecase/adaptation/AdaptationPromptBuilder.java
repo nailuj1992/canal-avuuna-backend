@@ -78,6 +78,12 @@ public class AdaptationPromptBuilder {
                 ([{"id", "kind", "text"}]).
                 Output: only a JSON object {"title": string or null, "units": [{"id": string, "text": string}]} with \
                 the adapted chapter title (null if no chapterTitle was given) and every unit adapted.""");
+        if (!batch.units().isEmpty()) {
+            system.append("\nThis input has ").append(batch.units().size()).append(" units (")
+                    .append(batch.units().getFirst().id()).append(" to ").append(batch.units().getLast().id())
+                    .append("): return all ").append(batch.units().size())
+                    .append(", even very short lines, never merging or skipping any.");
+        }
         return new AiPrompt(system.toString(), codec.encodeBatch(batch), maxOutputTokens);
     }
 
