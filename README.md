@@ -312,6 +312,9 @@ ni capítulos). Desde el editor del capítulo, «Adaptación al inglés»:
   `?lang=en`, que pone ese selector.
 - **Historial de IA** (Relatos → «Historial de IA»): todas las generaciones de un periodo, filtrables por estado y
   modelo. Cada generación de capítulo suma sus llamadas (una por bloque y los reintentos); los prompts no se guardan.
+- Si la IA omite o estropea algún fragmento de un bloque, se aceptan los demás y solo se vuelven a pedir esos (cada
+  llamada que no completa el bloque cuenta como intento, máx. 3). Los fragmentos sin letras (`***`, `…`) se copian tal
+  cual, sin la IA.
 - Las pruebas nunca llaman a OpenAI (proveedor simulado y un servidor HTTP local).
 
 ## Respaldos

@@ -332,19 +332,25 @@ public class TiptapAdaptationCodec implements AdaptationDocumentCodec {
         Map<String, AdaptationUnit> expected = new LinkedHashMap<>();
         batch.units().forEach(u -> expected.put(u.id(), u));
         Map<String, String> adapted = new LinkedHashMap<>();
+        Map<String, String> problems = new LinkedHashMap<>();
+        Set<String> seen = new HashSet<>();
         for (JsonNode item : root.path(UNITS)) {
             String id = item.path("id").asString("");
             AdaptationUnit source = expected.get(id);
-            if (source == null || adapted.containsKey(id)) {
+            if (source == null || !seen.add(id)) {
                 throw new InvalidMarkupException("unexpected or repeated unit " + truncate(id, 20));
             }
-            adapted.put(id, adaptedUnit(source, item.path("text").asString(null)));
+            try {
+                adapted.put(id, adaptedUnit(source, item.path("text").asString(null)));
+            } catch (InvalidMarkupException e) {
+                String message = e.getMessage();
+                problems.put(id, message.contains(id) ? message : "unit " + id + ": " + message);
+            }
         }
-        if (adapted.size() != expected.size()) {
-            String first = expected.keySet().stream().filter(id -> !adapted.containsKey(id)).findFirst().orElse("?");
-            throw new InvalidMarkupException("missing unit " + first);
-        }
-        return new AdaptationReply(batch.chapterTitle() == null ? null : readTitle(root), adapted);
+        // Los fragmentos que la IA omitio: se piden otra vez, solos.
+        expected.keySet().stream().filter(id -> !seen.contains(id))
+                .forEach(id -> problems.put(id, "missing unit " + id));
+        return new AdaptationReply(batch.chapterTitle() == null ? null : readTitle(root), adapted, problems);
     }
 
     @Override

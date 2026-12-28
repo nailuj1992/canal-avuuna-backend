@@ -130,20 +130,31 @@ class TiptapAdaptationCodecTest {
         AdaptationBatch batch = batch(null, u1, longOne);
         String ok = "{\"id\":\"u2\",\"text\":\"" + "word ".repeat(40) + "\"}";
 
+        // La respuesta entera no sirve
         List<String> bad = List.of(
                 "no json",
-                "{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"}]}",                                    // falta u2
                 "{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"}," + ok + ",{\"id\":\"u9\",\"text\":\"x\"}]}", // id extra
-                "{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"},{\"id\":\"u1\",\"text\":\"Hi\"}]}",       // repetido
-                "{\"units\":[{\"id\":\"u1\",\"text\":\"  \"}," + ok + "]}",                          // vacio
-                "{\"units\":[{\"id\":\"u1\",\"text\":\"<em>Hi</em>\"}," + ok + "]}",                 // etiqueta
-                "{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"},{\"id\":\"u2\",\"text\":\"In short.\"}]}"); // resumen
+                "{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"},{\"id\":\"u1\",\"text\":\"Hi\"}]}");      // repetido
         for (String reply : bad) {
             assertThatThrownBy(() -> codec.decodeReply(reply, batch)).as(reply)
                     .isInstanceOf(InvalidMarkupException.class);
         }
-        assertThat(codec.decodeReply("{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"}," + ok + "]}", batch).units())
-                .hasSize(2);
+        // Un fragmento que falta o no cumple: los demas se aceptan y ese queda como problema (se vuelve a pedir)
+        Map<String, String> partial = Map.of(
+                "{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"}]}", "missing unit u2",
+                "{\"units\":[{\"id\":\"u1\",\"text\":\"  \"}," + ok + "]}", "empty",
+                "{\"units\":[{\"id\":\"u1\",\"text\":\"<em>Hi</em>\"}," + ok + "]}", "unknown tag",
+                "{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"},{\"id\":\"u2\",\"text\":\"In short.\"}]}", "summarized");
+        partial.forEach((reply, problem) -> {
+            AdaptationReply decoded = codec.decodeReply(reply, batch);
+            assertThat(decoded.complete()).as(reply).isFalse();
+            assertThat(decoded.units()).as(reply).hasSize(1);
+            assertThat(decoded.problems()).as(reply).hasSize(1);
+            assertThat(decoded.problems().values().iterator().next()).as(reply).contains(problem);
+        });
+        AdaptationReply good = codec.decodeReply("{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"}," + ok + "]}", batch);
+        assertThat(good.units()).hasSize(2);
+        assertThat(good.complete()).isTrue();
 
         AdaptationBatch withTitle = batch("Título", u1);
         assertThatThrownBy(() -> codec.decodeReply("{\"units\":[{\"id\":\"u1\",\"text\":\"Hi\"}]}", withTitle))

@@ -159,10 +159,17 @@ public class GenerateAdaptationUseCase {
                 : revisions.findById(generation.getBaseRevisionId()).orElse(null);
         boolean reuse = generation.isReuseUnchanged() && base != null;
         Map<String, String> adapted = reuse ? reusedUnits(base, document) : new LinkedHashMap<>();
+        int reused = adapted.size();
+        // Lo que no tiene letras (separadores, puntos suspensivos, numeros) se conserva tal cual, sin la IA.
+        for (AdaptationUnit unit : document.units()) {
+            if (!adapted.containsKey(unit.id()) && !hasLetters(codec.plainText(unit.markup()))) {
+                adapted.put(unit.id(), unit.markup());
+            }
+        }
         String title = reuse && base.getSourceTitle().equals(source.title()) ? base.getTitle() : null;
         List<AdaptationUnit> pending = document.units().stream().filter(u -> !adapted.containsKey(u.id())).toList();
 
-        generation.start(source.version(), chapter.getWordCount(), document.units().size(), adapted.size(),
+        generation.start(source.version(), chapter.getWordCount(), document.units().size(), reused,
                 clock.instant());
         if (!generations.claim(generation)) {
             return; // otro trabajador la tomo
@@ -174,14 +181,9 @@ public class GenerateAdaptationUseCase {
             chunks = List.of(List.of()); // solo cambio el titulo
         }
         for (List<AdaptationUnit> chunk : chunks) {
-            boolean withTitle = title == null;
-            AdaptationBatch batch = new AdaptationBatch(context.storyTitle(), context.bookTitle(),
-                    withTitle ? source.title() : null, chunk, preceding(document, chunk, adapted, false),
-                    preceding(document, chunk, adapted, true), context.previousChapterEnding());
-            AdaptationReply reply = call(generation, batch, context);
-            adapted.putAll(reply.units());
-            if (withTitle) {
-                title = adaptedTitle(reply, source);
+            String adaptedTitle = adaptChunk(generation, context, source, document, chunk, adapted, title == null);
+            if (title == null) {
+                title = adaptedTitle;
             }
             generation.progress(adapted.size());
             generations.save(generation);
@@ -201,15 +203,32 @@ public class GenerateAdaptationUseCase {
                         generation.getOutputTokens(), generation.getEstimatedCost().toPlainString()});
     }
 
-    /** Una llamada con reintentos ante errores transitorios del proveedor o respuestas que no cumplen el formato. */
-    private AdaptationReply call(AdaptationGeneration generation, AdaptationBatch batch, Context context) {
-        AiPrompt prompt = prompts.build(context.locale(), batch, context.guide(), context.glossary(),
-                settings.maxOutputTokens());
+    /**
+     * Adapta un bloque (y el titulo, si se pide) con reintentos ante errores transitorios del proveedor y respuestas
+     * que no cumplen el formato. Los fragmentos validos de una respuesta se aceptan (en {@code adapted}) y solo se
+     * vuelven a pedir los que faltaron o no se aceptaron: un fragmento que la IA omite no tira el bloque entero. Cada
+     * llamada que no completa el bloque cuenta como un intento.
+     *
+     * @return el titulo adaptado si se pidio; null si no
+     */
+    @SuppressWarnings("java:S107") // todo lo que hace falta para rehacer el lote con los que faltan
+    private String adaptChunk(AdaptationGeneration generation, Context context, SourceSnapshot source,
+                              SegmentedDocument document, List<AdaptationUnit> chunk, Map<String, String> adapted,
+                              boolean withTitle) {
+        String title = null;
+        boolean titlePending = withTitle;
+        List<AdaptationUnit> remaining = chunk;
         RuntimeException last = null;
+        boolean wait = false;
         for (int attempt = 0; attempt < settings.maxAttempts(); attempt++) {
-            if (attempt > 0) {
+            if (wait) {
                 pause(settings.retryBackoff().multipliedBy(1L << (attempt - 1)));
             }
+            AdaptationBatch batch = new AdaptationBatch(context.storyTitle(), context.bookTitle(),
+                    titlePending ? source.title() : null, remaining, preceding(document, remaining, adapted, false),
+                    preceding(document, remaining, adapted, true), context.previousChapterEnding());
+            AiPrompt prompt = prompts.build(context.locale(), batch, context.guide(), context.glossary(),
+                    settings.maxOutputTokens());
             AiCompletion completion;
             try {
                 completion = provider.complete(prompt);
@@ -219,17 +238,37 @@ public class GenerateAdaptationUseCase {
                 if (!e.isRetryable()) {
                     throw e;
                 }
+                wait = true;
                 continue;
             }
             generation.recordCall(completion.model(), completion.inputTokens(), completion.outputTokens(),
                     settings.cost(completion.inputTokens(), completion.outputTokens()));
+            AdaptationReply reply;
             try {
-                return codec.decodeReply(completion.text(), batch);
+                reply = codec.decodeReply(completion.text(), batch);
             } catch (InvalidMarkupException e) {
                 last = e;
+                wait = true;
+                continue;
             }
+            adapted.putAll(reply.units());
+            if (titlePending) {
+                title = adaptedTitle(reply, source);
+                titlePending = false;
+            }
+            if (reply.complete()) {
+                return title;
+            }
+            last = new InvalidMarkupException(reply.problems().values().iterator().next());
+            remaining = remaining.stream().filter(u -> !adapted.containsKey(u.id())).toList();
+            // Si algo avanzo, se pide el resto enseguida; si nada valio, se espera como ante un error.
+            wait = reply.units().isEmpty();
         }
         throw last == null ? new IllegalStateException("no attempts") : last;
+    }
+
+    static boolean hasLetters(String text) {
+        return text.codePoints().anyMatch(Character::isLetter);
     }
 
     private record Context(String locale, String storyTitle, String bookTitle, List<String> previousChapterEnding,
